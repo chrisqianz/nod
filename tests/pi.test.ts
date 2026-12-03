@@ -3240,6 +3240,69 @@ test('a question waits until messages queued during the step are read', async (t
   assert.equal(result.status, 'waiting_user');
 });
 
+test('a task reads a newer conversation language at its next step, not as an owner message and never to restart an ending turn', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'nod-language-refresh-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const german = {
+    at: '2026-01-05T10:00:00.000Z',
+    text: 'Vergleiche bitte die synthetischen Preise.',
+  };
+  const english = { at: '2026-01-05T10:00:05.000Z', text: 'Which synthetic newsletter name fits?' };
+  const update = { id: randomUUID(), text: 'Synthetic task update', attachments: [] };
+  const german2 = { at: '2026-01-05T10:00:12.000Z', text: 'Danke, bitte kurz halten.' };
+  let latest: { at: string; text: string } = german;
+  let queued: (typeof update)[] = [];
+  const steps: string[][] = [];
+  const events: string[] = [];
+  const runtime = createAgentRuntime({
+    agent: {
+      open: async (input) => ({
+        resumed: false,
+        abort() {},
+        dispose() {},
+        prompt: async () => {
+          for (const [next, owner, ending] of [
+            [german, [], false],
+            [english, [], false],
+            [english, [], false],
+            [{ at: '2026-01-05T10:00:09.000Z', text: update.text }, [update], false],
+            [german2, [], true],
+            [german2, [], false],
+          ] as const) {
+            latest = next;
+            queued = [...owner];
+            steps.push((await input.nextMessages!({ ending })).map((message) => message.text));
+          }
+        },
+      }),
+      dispose() {},
+    },
+    computer: fakeComputer(),
+    workspace: fakeWorkspace(),
+  });
+  t.after(() => runtime.dispose());
+  await runtime.runTurn({
+    ...context(directory),
+    turnId: randomUUID(),
+    prompt: german.text,
+    background: true,
+    conversationLanguage: { owner: german },
+    takeMessages: async () => queued.splice(0),
+    currentLanguage: async () => ({ owner: latest }),
+    emit: async (type) => {
+      events.push(type);
+    },
+  });
+  assert.deepEqual(
+    steps.map((texts) => texts.length),
+    [0, 1, 0, 1, 0, 1],
+  );
+  assert.ok(steps[5]![0]!.includes(german2.text));
+  assert.ok(steps[1]![0]!.includes(english.text));
+  assert.ok(steps[3]![0]!.includes(update.text));
+  assert.equal(events.filter((type) => type === 'steered').length, 1);
+});
+
 test('sign-in and payment approvals wait until queued messages are read', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'nod-read-first-sign-in-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

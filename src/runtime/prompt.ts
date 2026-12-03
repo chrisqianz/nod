@@ -433,6 +433,10 @@ function workspaceAttachments(
   }));
 }
 
+export function languageInstruction(language: NonNullable<RuntimeContext['conversationLanguage']>) {
+  return `Not a request and nothing to reply to: the owner wrote elsewhere in this conversation, so conversationLanguage is updated. Continue the current step and any fallback as planned. Only owner-facing text you write from now on, such as progress, questions and the result, follows the updated conversationLanguage.\nRequest data (JSON):\n${JSON.stringify({ conversationLanguage: language })}`;
+}
+
 export function steeredInstruction(
   message: {
     id: string;

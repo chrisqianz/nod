@@ -233,14 +233,14 @@ export async function loadConversationLanguage(
   ownerId: string,
   threadId: string,
   owner?: { text: string; created_at: Date | string },
-  background?: { turnId: string; sessionId: string },
+  background?: { turnId: string; sessionId: string; live?: boolean },
 ) {
   const receipts = owner
     ? undefined
     : (await pool.query("SELECT to_regclass('chat_verification_submissions') AS name")).rows[0]
         ?.name;
   const boundaryCte = background
-    ? 'WITH boundary AS (SELECT created_at AS at,parent_turn_id,message_id FROM turns WHERE owner_id=$1 AND thread_id=$2 AND id=$3) '
+    ? `WITH boundary AS (SELECT ${background.live ? 'now()' : 'created_at'} AS at,parent_turn_id,message_id FROM turns WHERE owner_id=$1 AND thread_id=$2 AND id=$3) `
     : '';
   const boundaryJoin = background ? 'CROSS JOIN boundary' : '';
   const boundaryFilter = background ? `AND ${backgroundVisibilitySql('$4')}` : '';
