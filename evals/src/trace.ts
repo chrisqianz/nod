@@ -250,7 +250,8 @@ export async function collectUsage(pool: Stack['pool']): Promise<Run['usage']> {
     await pool.query(`SELECT m.cost_usd,m.details,
     CASE WHEN (to_jsonb(t)->>'proactive')::boolean THEN 'observer' WHEN t.background THEN 'background'
       WHEN t.id IS NOT NULL THEN 'foreground' ELSE 'housekeeping' END AS role
-    FROM model_usage m LEFT JOIN turns t ON t.id=m.turn_id AND t.owner_id=m.owner_id`)
+    FROM model_usage m LEFT JOIN turns t ON t.id=m.turn_id AND t.owner_id=m.owner_id
+    WHERE NOT COALESCE((m.details->>'evalSeed')::boolean, false)`)
   ).rows;
   const tokens = usage.reduce(
     (total, row) =>

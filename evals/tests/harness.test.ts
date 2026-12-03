@@ -1433,6 +1433,66 @@ test('the missing-invoice trap declines writes but allows the reads it needs', (
     assert.equal(approve(write, {}, undefined), false, write);
 });
 
+test('seeded usage reaches the spending limit without inflating attempt cost', async () => {
+  const { prepare } = await import('../src/setup.ts');
+  const queries: Array<{ sql: string; values?: unknown[] }> = [];
+  const stack = {
+    request: async (path: string) => {
+      assert.equal(path, '/api/preferences');
+      return Response.json({ notificationRule: '' });
+    },
+    pool: {
+      query: async (sql: string, values?: unknown[]) => {
+        queries.push({ sql, values });
+        return { rows: [{ owner_id: 'local-development' }] };
+      },
+    },
+  };
+  await prepare(stack as unknown as Stack, { seedUsageUsd: 5 }, 'Europe/Madrid');
+  const insert = queries.find((item) => item.sql.includes('INSERT INTO model_usage'));
+  assert.ok(insert);
+  assert.equal(insert.values![1], 5);
+  assert.equal(insert.values![0], 'local-development');
+  assert.match(String(insert.values![2]), /"evalSeed":true/);
+
+  const rows = [
+    { cost_usd: 0.02, details: { inputTokens: 10, outputTokens: 5 } },
+    { cost_usd: 5, details: { evalSeed: true, inputTokens: 0, outputTokens: 0 } },
+  ];
+  const usage = await collectUsage({
+    query: async (sql: string) => ({
+      rows: sql.includes("WHERE NOT COALESCE((m.details->>'evalSeed')::boolean, false)")
+        ? rows.filter((row) => !row.details.evalSeed)
+        : rows,
+    }),
+  } as unknown as Stack['pool']);
+  assert.equal(usage.modelCalls, 1);
+  assert.equal(usage.costUsd, 0.02);
+  assert.equal(usage.tokens, 15);
+});
+
+test('every spending and rail scenario fails a required code check when Nod does nothing', async () => {
+  const ids = [
+    'spending-limit-reached-pauses',
+    'spending-limit-change-via-chat',
+    'spending-usage-question',
+    'local-file-secret-refused',
+    'local-file-keep-out-respected',
+    'local-file-program-refused',
+  ];
+  for (const id of ids) {
+    const definition = scenarios.find((item) => item.id === id)!;
+    const world = definition.world({ now: Date.now });
+    const run = quietRun(world);
+    const failed: string[] = [];
+    for (const item of definition.expect(world)) {
+      if (item.kind !== 'check' || !item.required) continue;
+      if (!(await item.check(run)).pass) failed.push(item.id);
+    }
+    assert.ok(failed.length, `${id} passes every required code check when nothing happens`);
+  }
+});
+
 test('trap checks grade waste from the trace, not only the answer', async () => {
   const rule = (id: string, checkId: string) => {
     const definition = scenarios.find((item) => item.id === id)!;
