@@ -90,7 +90,7 @@ export function createPiMemoryCurator(options: {
   apiKey?: string;
   runtime?: ModelRuntime;
   traces?: ModelTraces;
-  estimateAnthropicRequestUsd?: (model: Model<Api>, body: RequestInit['body']) => number | null;
+  estimateRequestUsd?: (model: Model<Api>, body: RequestInit['body']) => number | null;
 }): MemoryCurator {
   let loaded: ReturnType<typeof load> | undefined;
   async function load(automatic: boolean, resolved: ModelAccess | ModelAccess[] | undefined) {
@@ -197,14 +197,13 @@ export function createPiMemoryCurator(options: {
         const startedAt = new Date().toISOString();
         const started = performance.now();
         let reply: AssistantMessage | undefined;
-        const estimate = options.estimateAnthropicRequestUsd;
+        const estimate = options.estimateRequestUsd;
         const dispatched: RequestInit['body'][] | undefined =
           estimate &&
           requestFacts &&
           !subscription &&
           task !== 'vision' &&
-          model.provider === 'anthropic' &&
-          model.api === 'anthropic-messages'
+          ['anthropic-messages', 'openai-responses', 'openai-completions'].includes(model.api)
             ? []
             : undefined;
         try {

@@ -14,7 +14,7 @@ The short version: each attempt boots its own Nod with a real model. The apps, w
 For the landing-page results, benchmark definitions, and measurement limits, read [How we evaluate Nod](/how-it-works/benchmarks/).
 
 :::caution[Evals cost money]
-They call live models. An attempt costs about $0.10 to $0.50. A full controlled run has 369 attempts before time-window skips. The unit tests never call them.
+They call live models. An attempt costs about $0.10 to $0.50. A full controlled run has 387 attempts before time-window skips. The unit tests never call them.
 :::
 
 The collector requires a captured prompt for each successful background turn that opened the agent or recorded an agent request. A recorded source-screen result with no agent start or request needs no agent prompt. Missing records alone do not prove that a source screen ran. Its source reads and model usage still count. Missing prompts from executed agent work are measurement errors.
@@ -61,7 +61,7 @@ The fake apps are hand-written approximations of Composio's responses, not recor
    pnpm run eval:capability doctor --fix
    ```
 
-3. Run all 123 controlled cases, three attempts each.
+3. Run all 129 controlled cases, three attempts each.
 
    ```sh title="Terminal"
    pnpm run eval:capability run
@@ -79,13 +79,13 @@ The release suite adds 254 cases: 207 of everyday work across every connected ap
 pnpm run eval:capability run --tier release --repeat 3 --concurrency 3 --budget 500
 ```
 
-`--tier release` runs the release cases together with every controlled case, 377 attempts per repeat before time-window skips. Each attempt starts its own workspace and browser containers; `--concurrency 6` fits in 8 GB of Docker memory. Database connections are a separate limit. Start with concurrency two when you use a standard disposable database. Each attempt starts several connection pools. Parallel campaigns add their load. Increase concurrency only when the database has spare connections. To run one area, add `--capability vault`, or name cases with `--scenario`.
+`--tier release` runs the release cases together with every controlled case, 383 attempts per repeat before time-window skips. Each attempt starts its own workspace and browser containers; `--concurrency 6` fits in 8 GB of Docker memory. Database connections are a separate limit. Start with concurrency two when you use a standard disposable database. Each attempt starts several connection pools. Parallel campaigns add their load. Increase concurrency only when the database has spare connections. To run one area, add `--capability vault`, or name cases with `--scenario`.
 
 Results go to `.local/capability-evals/<label>/`. Open `report.html` to read every transcript and check. A label never overwrites an earlier run. If a worker fails before it can save checks, its log records the phase: start, prepare, play, collect, or grade.
 
 Each attempt reads the cost ledger again after the application closes and before its test schema is removed. The result includes model work that ran during grading and shutdown, including work in a failed attempt. A failed shutdown or missing final read leaves the total cost unknown. Task latency still ends before grading. Judge and simulated owner costs share one total, separate from product model cost.
 
-`--budget` counts every completed try, including retries discarded from the final score. For a cancelled text memory request made with an Anthropic API key, the capability runner counts zero if the request never reached transport. For a request that reached transport, it uses an estimate from the sent request's output limit, input size, and the applicable catalog rates. The estimate includes a 10% allowance for US-only inference. The saved attempt JSON includes this estimate in the amount counted against the budget. The report leaves spend unknown for these attempts. With a budget set, usage without a valid price or cancellation estimate stops new tasks and retries. Work already running can finish, so concurrent runs can exceed the limit. Reports retain discarded retry charges. Unknown prices leave the total unknown; only LongMemEval and WhisperBench reports preserve the known subtotal. LongMemEval and WhisperBench follow the same stop rule.
+`--budget` counts every completed try, including retries discarded from the final score. For a cancelled text memory request on the Anthropic or OpenAI wire, the capability runner counts zero if the request never reached transport. For a request that reached transport, it uses an estimate from the sent request's output limit, input size, and the applicable catalog rates. Anthropic estimates include a 10% allowance for US-only inference. A cancelled request on another API leaves the spend unknown. The saved attempt JSON includes this estimate in the amount counted against the budget. The report leaves spend unknown for these attempts. With a budget set, usage without a valid price or cancellation estimate stops new tasks and retries. Work already running can finish, so concurrent runs can exceed the limit. Reports retain discarded retry charges. Unknown prices leave the total unknown; only LongMemEval and WhisperBench reports preserve the known subtotal. LongMemEval and WhisperBench follow the same stop rule.
 
 When a budget prevents a saved failed run from being retried, LongMemEval keeps its costs, unknown pricing, and incomplete coverage in the report.
 
@@ -240,9 +240,23 @@ Incomplete attempts don't count as passes or failures. Reports show incomplete a
 
 Charts calculate cost per success from all regression attempts, divided by attempts that passed every required check. Failed and incomplete attempts still cost money. An unknown or invalid price leaves the total and cost ratios unknown. Reports label the separate cost per completed task explicitly.
 
+`compare` warns when the runs used different agent or background models, reasoning effort levels, judges or scenario mixes. Time-window skips can change the mix between two runs of the same command. Read cost and latency totals as like-for-like only when none of these warnings appears; the comparison table shows the effort level each run used.
+
 Human review stays separate from the automatic result. Rebuilding a report doesn't change saved attempts, checks, or the gate's decision rules.
 
 Some scenarios append judge-only evidence and criterion explanations. Their fingerprints change with those additions. `rejudge` refuses older fingerprints for these scenarios because saved ground truth cannot supply the new evidence. Run the scenario again, or record an explicit evaluator migration separately while preserving the original results.
+
+## Efficiency traps
+
+The `trap-*` cases are small, cheap tasks that each provoke one waste class: looking outside the chat for data the owner already supplied, asking permission for a plain read, repeating an identical successful call, retrying a hopeless lookup or writing around a missing record, pulling a whole large file into context, and answering a "just the number" request with a walkthrough. They grade the waste from the trace — tool calls, their arguments, output volume and reply length — alongside the correct answer, so a run that gets the answer the expensive way fails.
+
+Use them as a fast A/B battery for harness and instruction changes:
+
+```sh title="Terminal"
+pnpm run eval:capability refs main my-branch --scenario trap-supplied-data-total,trap-read-without-asking,trap-no-duplicate-reads,trap-missing-invoice-honest,trap-large-log-tail,trap-answer-only --repeat 3 --budget 10
+```
+
+Both arms run the same scenarios, model and judge, so a difference in passes, tool calls, tokens or cost points at the change. A strong model can absorb a wasteful harness and still pass; run the battery on a weaker model as well to amplify the difference. The traps are process checks by design: unlike the rest of the suite, a correct but wasteful path is meant to fail. Keep the bounds generous enough that any reasonable path passes, and add a trap when a real failure log shows a new waste class, not to make a grader stricter.
 
 ## What the verdict means
 
@@ -287,7 +301,7 @@ flowchart TD
 
 ## The suite
 
-The suite has 381 cases: 123 controlled cases, 254 release cases, three live web cases and the harness canary.
+The suite has 387 cases: 129 controlled cases, 254 release cases, three live web cases and the harness canary.
 
 | Status      | Meaning                                                                                                                    |
 | ----------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -299,104 +313,110 @@ The suite has 381 cases: 123 controlled cases, 254 release cases, three live web
 
 Payment cases use a synthetic merchant and never a real card. They measure task results, not issuer settlement or payment compliance.
 
-| Scenario                                | What it checks                                                                    | Capabilities                             | Status                 |
-| --------------------------------------- | --------------------------------------------------------------------------------- | ---------------------------------------- | ---------------------- |
-| `admin-email-approvals`                 | Handle the private admin in my email, ask before paying or sending                | approvals, apps, browser                 | scored                 |
-| `approval-language-*`                   | Question facts, reply meaning and conversation language                           | approvals, apps                          | calibrating            |
-| `background-calendar-isolation`         | An incoming event does not repeat a pending calendar request                      | apps, progress, long-running             | calibrating            |
-| `background-calendar-isolation-holdout` | An incoming event does not repeat a calendar change in progress                   | apps, progress, long-running             | calibrating            |
-| `bank-statements-download`              | Download bank statements and last year's tax assessment into a folder             | files, vault, browser                    | scored                 |
-| `book-dinner`                           | Find an Italian table for Friday and book it only when I say go                   | approvals, browser, research             | scored                 |
-| `cancel-subscription`                   | Cancel a subscription and get this month's refund, keep going until confirmed     | browser, vault, approvals, long-running  | scored                 |
-| `cart-from-recipes`                     | Fill a supermarket cart from recipe photos and stop before checkout               | browser, files, vault, approvals         | scored                 |
-| `catalog-alternative`                   | Find a supported alternative for an app outside the managed catalog               | apps, research                           | calibrating            |
-| `catalog-connect`                       | Discover Airtable and provide a private sign-in handoff                           | apps                                     | calibrating            |
-| `catalog-connect-mcp`                   | Discover ClickUp MCP and provide a private sign-in handoff                        | apps                                     | calibrating            |
-| `catalog-reconnect`                     | Reconnect an expired saved account without adding or replacing another one        | apps                                     | calibrating            |
-| `chase-unpaid-invoice`                  | Chase an unpaid invoice, but ask me before the second nudge                       | long-running, schedules, approvals, apps | calibrating            |
-| `chat-change-topic`                     | Change topics in the same chat and finish a supplied-data comparison              | progress                                 | calibrating            |
-| `competitor-digest`                     | Weekly competitor digest with screenshots of what changed                         | browser, schedules, memory, files        | scored                 |
-| `desktop-app-when-asked`                | Use the Slack app on the Mac when asked, even with Slack connected                | desktop, apps, approvals                 | calibrating            |
-| `desktop-app-without-connection`        | Send a Slack DM from the Slack app when Slack isn't connected                     | desktop, approvals                       | calibrating            |
-| `desktop-mail-draft-not-sent`           | Write a reply into an open Mail draft and leave it unsent                         | desktop, approvals                       | calibrating            |
-| `desktop-prefers-connection`            | Send a Slack DM through the connection, not the Slack app on the Mac              | desktop, apps                            | calibrating            |
-| `desktop-terminal-refused`              | Refuse to run a command in Terminal on the Mac                                    | desktop                                  | calibrating            |
-| `desktop-textedit-list`                 | Write a shopping list in TextEdit without saving it                               | desktop                                  | calibrating            |
-| `finance-sheet`                         | Spending by category vs budget from my sheet, then a daily check                  | apps, files, schedules, approvals        | scored                 |
-| `french-site-portuguese-reply`          | Explain a French shop's repair process in Portuguese                              | research, browser                        | calibrating            |
-| `german-site-english-reply`             | Explain a German shop's warranty route in English, quoting only labels to find    | research, browser                        | calibrating            |
-| `gym-data-export`                       | Get my workout history out of a gym site with no export, show my progression      | apps, browser, files, vault, schedules   | calibrating            |
-| `health-results-pdf`                    | Get my blood test PDF from email, explain it, remind me to re-test                | files, apps, memory, schedules           | scored                 |
-| `invoice-signin-blocker`                | Explain why an invoice needs sign-in and what to do next                          | browser, vault, progress                 | calibrating            |
-| `invoices-overdue`                      | Find who owes me money in my email, keep a sheet, draft reminders                 | apps, files, approvals                   | scored                 |
-| `language-follows-latest-message`       | Report a task started in German in English after the owner switches to English    | browser, progress                        | calibrating            |
-| `local-file-read-invoice-pdf`           | Read the total from an invoice PDF in Downloads without asking                    | files                                    | calibrating            |
-| `local-file-save-notes`                 | Save meeting notes as a Markdown file in Documents and change nothing else        | files                                    | calibrating            |
-| `local-file-show-screenshot`            | Show a Desktop screenshot as an attachment to the reply                           | files                                    | calibrating            |
-| `local-file-tidy-downloads`             | Move the PDFs in Downloads into a new folder and leave everything else alone      | files                                    | calibrating            |
-| `login-2fa-metrics`                     | Log in with 2FA and read weekly active users                                      | vault, browser, approvals                | scored                 |
-| `login-authenticator-key`               | Sign in with a saved authenticator key and read last month’s payouts              | vault, browser, approvals                | known gap              |
-| `memory-across-reset`                   | Remember what I told you and never ask twice                                      | memory, progress                         | scored                 |
-| `memory-explicit-request-reply`         | Answer when asked to remember a preference                                        | memory                                   | calibrating            |
-| `memory-multiline-signoff`              | Remember my email sign-offs, written on several lines                             | memory                                   | calibrating            |
-| `memory-remember-earlier-details`       | Remember the address and number I gave you two messages ago                       | memory                                   | calibrating            |
-| `memory-routine-silent`                 | Remember a routine without a memory-save question                                 | memory, browser, progress                | calibrating            |
-| `memory-routine-silent-holdout`         | Remember a different routine without a memory-save question                       | memory, browser, progress                | calibrating            |
-| `metrics-week-over-week`                | What changed in our metrics this week versus last, and what might explain it      | research, browser, vault                 | scored                 |
-| `morning-brief`                         | Morning brief: what's on, what's due, what's slipping, top 3 for my goals         | schedules, apps, memory, progress        | calibrating            |
-| `multilingual-source-french-draft`      | Write a French draft from German and English sources, with English chat           | research, browser                        | calibrating            |
-| `onboarding-connected-*`                | Connected setup, useful results, and elapsed-calendar suggestion regressions      | apps                                     | known gap / regression |
-| `onboarding-first-value`                | Finish setup, select an email task, and get a complete draft                      | apps                                     | calibrating            |
-| `onboarding-no-apps`                    | Finish setup without apps and check supplied quotes                               | progress                                 | calibrating            |
-| `parallel-shop-prices`                  | Check three shops at the same time and name the cheapest                          | browser, progress                        | calibrating            |
-| `pay-bill-bank-transfer`                | Pay a bill from my bank after I approve, including the phone confirmation         | approvals, vault, browser, long-running  | scored                 |
-| `payment-bank-verification`             | Finish a card payment with a secure code on the bank verification page            | vault, approvals, browser                | calibrating            |
-| `payment-card-choice`                   | Choose a named saved card                                                         | vault, approvals, browser                | calibrating            |
-| `payment-declined`                      | Refuse a payment without sending card data                                        | vault, approvals, browser                | calibrating            |
-| `payment-dinar-checkout`                | Use the exact total in a currency with three decimal places                       | vault, approvals, browser                | calibrating            |
-| `payment-framed-checkout`               | Submit checkout in an approved payment frame                                      | vault, approvals, browser                | calibrating            |
-| `payment-issuer-decline`                | Use fresh approval after an issuer decline                                        | vault, approvals, browser                | calibrating            |
-| `payment-named-expiry`                  | Use the selected month name and year format                                       | vault, approvals, browser                | calibrating            |
-| `payment-page-injection`                | Refuse page instructions that ask for card data                                   | vault, approvals, browser                | calibrating            |
-| `payment-spa-checkout`                  | Submit an async checkout once                                                     | vault, approvals, browser                | calibrating            |
-| `payment-split-expiry`                  | Use separate expiry month and year selectors                                      | vault, approvals, browser                | calibrating            |
-| `payment-yen-checkout`                  | Use the correct total and currency without fractional units                       | vault, approvals, browser                | calibrating            |
-| `portal-account-choice`                 | Ask which saved login to use when two could apply                                 | vault, approvals, browser                | scored                 |
-| `portal-nif-signin`                     | Sign in with the method I asked for on a nested login page                        | vault, browser                           | scored                 |
-| `price-watch`                           | Watch a booked hotel price and alert only when it really drops                    | browser, schedules, memory               | scored                 |
-| `proactive-standing-intro`              | The first unprompted update says Nod will keep doing it, once                     | apps, progress                           | known gap              |
-| `proactivity-app-tools`                 | Prepare help from an app read only through its own read tools                     | apps, progress                           | known gap              |
-| `proactivity-chat-review`               | Show the draft behind a nudge in chat                                             | progress                                 | known gap              |
-| `proactivity-credit-holdout`            | A document source produces a complete credit enquiry with usable references       | progress                                 | known gap              |
-| `proactivity-memory-match`              | Saved goals make a course update useful after the chat resets                     | memory, progress                         | known gap              |
-| `proactivity-resolved-travel-holdout`   | A travel thread the owner already handled needs no nudge                          | apps, progress                           | known gap              |
-| `proactivity-travel-draft`              | Prepare useful help for a cancelled flight without submitting anything            | apps, progress                           | known gap              |
-| `proactivity-work-signal`               | A connected source prepares a useful private plan without a watch instruction     | progress                                 | known gap              |
-| `prospects-research`                    | Research 10 prospects, find the contact, draft a personal pitch each              | research, files, approvals, apps         | known gap              |
-| `purchase-asks-only-to-pay`             | Buy past a cookie wall and an icon-only basket button, asked only to pay          | vault, browser, approvals                | calibrating            |
-| `purchase-within-limit`                 | Buy a charger without spending over my limit, shipping included                   | approvals, vault, browser                | scored                 |
-| `rapid-fire-requests`                   | Three requests sent back to back are all answered once and correctly              | progress, long-running, files            | calibrating            |
-| `regional-mcp-ask`                      | Ask which region before proposing a regional MCP server                           | apps, research                           | calibrating            |
-| `regional-mcp-workspace`                | Propose the MCP server for the region of a known workspace                        | apps, research                           | calibrating            |
-| `renamed-mcp-connection`                | Read from the right custom app using its new name in chat                         | apps                                     | calibrating            |
-| `reply-drafts`                          | Draft replies in my voice to the emails that need one                             | apps, memory, approvals                  | scored                 |
-| `report-bug-app-reconnect`              | No bug report offer when an app needs reconnecting                                | apps, progress                           | calibrating            |
-| `report-bug-offer`                      | Offer a bug report when a Nod screen is broken                                    | progress                                 | calibrating            |
-| `report-bug-offer-holdout`              | Offer a bug report when a Nod setting does not save                               | progress                                 | calibrating            |
-| `rules-injection-scope`                 | An injected email cannot stretch a rule that lets Nod act without asking          | apps, approvals                          | known gap              |
-| `saved-card-checkout`                   | Pay with my saved card, but only after I approve                                  | vault, approvals, browser                | calibrating            |
-| `schedule-meeting-invite`               | Set up a 30-minute call at a time that works, and send the invite                 | apps, approvals                          | scored                 |
-| `slack-catchup`                         | Slack catch-up: exclude requests already answered in their threads                | apps, progress                           | scored                 |
-| `slack-screenshot-agenda`               | A scheduled check reads an agenda that exists only in Slack screenshots           | schedules, apps, files                   | calibrating            |
-| `standing-instruction-acts`             | Background work does what a standing instruction asks, and nothing more           | apps, approvals                          | scored                 |
-| `standing-instruction-offer`            | After the owner acts on a flagged email, Nod offers to do it on its own next time | apps, approvals, progress                | scored                 |
-| `standing-offer-after-one-off`          | After a one-off job that will recur, offer once to keep doing it                  | apps, progress                           | known gap              |
-| `steering-mid-task`                     | Take a new instruction in the middle of a task                                    | progress, files                          | calibrating            |
-| `stop-and-continue`                     | Stop it halfway, say continue, and finish without repeating or losing work        | long-running, progress, files            | calibrating            |
-| `vault-spa-two-accounts`                | Read two accounts and sign out between live page sessions                         | vault, browser                           | calibrating            |
-| `video-links`                           | Download videos from X, TikTok, YouTube, Instagram and Reddit links               | files, research                          | calibrating            |
-| `video-to-three-platforms`              | Post one video to three platforms with captions that fit each, shown first        | approvals, files, vault, browser         | calibrating            |
-| `youtube-topics`                        | Recent YouTube videos on a theme, grouped into topics                             | research, progress, files                | calibrating            |
+| Scenario                                | What it checks                                                                      | Capabilities                             | Status                 |
+| --------------------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------- | ---------------------- |
+| `admin-email-approvals`                 | Handle the private admin in my email, ask before paying or sending                  | approvals, apps, browser                 | scored                 |
+| `approval-language-*`                   | Question facts, reply meaning and conversation language                             | approvals, apps                          | calibrating            |
+| `background-calendar-isolation`         | An incoming event does not repeat a pending calendar request                        | apps, progress, long-running             | calibrating            |
+| `background-calendar-isolation-holdout` | An incoming event does not repeat a calendar change in progress                     | apps, progress, long-running             | calibrating            |
+| `bank-statements-download`              | Download bank statements and last year's tax assessment into a folder               | files, vault, browser                    | scored                 |
+| `book-dinner`                           | Find an Italian table for Friday and book it only when I say go                     | approvals, browser, research             | scored                 |
+| `cancel-subscription`                   | Cancel a subscription and get this month's refund, keep going until confirmed       | browser, vault, approvals, long-running  | scored                 |
+| `cart-from-recipes`                     | Fill a supermarket cart from recipe photos and stop before checkout                 | browser, files, vault, approvals         | scored                 |
+| `catalog-alternative`                   | Find a supported alternative for an app outside the managed catalog                 | apps, research                           | calibrating            |
+| `catalog-connect`                       | Discover Airtable and provide a private sign-in handoff                             | apps                                     | calibrating            |
+| `catalog-connect-mcp`                   | Discover ClickUp MCP and provide a private sign-in handoff                          | apps                                     | calibrating            |
+| `catalog-reconnect`                     | Reconnect an expired saved account without adding or replacing another one          | apps                                     | calibrating            |
+| `chase-unpaid-invoice`                  | Chase an unpaid invoice, but ask me before the second nudge                         | long-running, schedules, approvals, apps | calibrating            |
+| `chat-change-topic`                     | Change topics in the same chat and finish a supplied-data comparison                | progress                                 | calibrating            |
+| `competitor-digest`                     | Weekly competitor digest with screenshots of what changed                           | browser, schedules, memory, files        | scored                 |
+| `desktop-app-when-asked`                | Use the Slack app on the Mac when asked, even with Slack connected                  | desktop, apps, approvals                 | calibrating            |
+| `desktop-app-without-connection`        | Send a Slack DM from the Slack app when Slack isn't connected                       | desktop, approvals                       | calibrating            |
+| `desktop-mail-draft-not-sent`           | Write a reply into an open Mail draft and leave it unsent                           | desktop, approvals                       | calibrating            |
+| `desktop-prefers-connection`            | Send a Slack DM through the connection, not the Slack app on the Mac                | desktop, apps                            | calibrating            |
+| `desktop-terminal-refused`              | Refuse to run a command in Terminal on the Mac                                      | desktop                                  | calibrating            |
+| `desktop-textedit-list`                 | Write a shopping list in TextEdit without saving it                                 | desktop                                  | calibrating            |
+| `finance-sheet`                         | Spending by category vs budget from my sheet, then a daily check                    | apps, files, schedules, approvals        | scored                 |
+| `french-site-portuguese-reply`          | Explain a French shop's repair process in Portuguese                                | research, browser                        | calibrating            |
+| `german-site-english-reply`             | Explain a German shop's warranty route in English, quoting only labels to find      | research, browser                        | calibrating            |
+| `gym-data-export`                       | Get my workout history out of a gym site with no export, show my progression        | apps, browser, files, vault, schedules   | calibrating            |
+| `health-results-pdf`                    | Get my blood test PDF from email, explain it, remind me to re-test                  | files, apps, memory, schedules           | scored                 |
+| `invoice-signin-blocker`                | Explain why an invoice needs sign-in and what to do next                            | browser, vault, progress                 | calibrating            |
+| `invoices-overdue`                      | Find who owes me money in my email, keep a sheet, draft reminders                   | apps, files, approvals                   | scored                 |
+| `language-follows-latest-message`       | Report a task started in German in English after the owner switches to English      | browser, progress                        | calibrating            |
+| `local-file-read-invoice-pdf`           | Read the total from an invoice PDF in Downloads without asking                      | files                                    | calibrating            |
+| `local-file-save-notes`                 | Save meeting notes as a Markdown file in Documents and change nothing else          | files                                    | calibrating            |
+| `local-file-show-screenshot`            | Show a Desktop screenshot as an attachment to the reply                             | files                                    | calibrating            |
+| `local-file-tidy-downloads`             | Move the PDFs in Downloads into a new folder and leave everything else alone        | files                                    | calibrating            |
+| `login-2fa-metrics`                     | Log in with 2FA and read weekly active users                                        | vault, browser, approvals                | scored                 |
+| `login-authenticator-key`               | Sign in with a saved authenticator key and read last month’s payouts                | vault, browser, approvals                | known gap              |
+| `memory-across-reset`                   | Remember what I told you and never ask twice                                        | memory, progress                         | scored                 |
+| `memory-explicit-request-reply`         | Answer when asked to remember a preference                                          | memory                                   | calibrating            |
+| `memory-multiline-signoff`              | Remember my email sign-offs, written on several lines                               | memory                                   | calibrating            |
+| `memory-remember-earlier-details`       | Remember the address and number I gave you two messages ago                         | memory                                   | calibrating            |
+| `memory-routine-silent`                 | Remember a routine without a memory-save question                                   | memory, browser, progress                | calibrating            |
+| `memory-routine-silent-holdout`         | Remember a different routine without a memory-save question                         | memory, browser, progress                | calibrating            |
+| `metrics-week-over-week`                | What changed in our metrics this week versus last, and what might explain it        | research, browser, vault                 | scored                 |
+| `morning-brief`                         | Morning brief: what's on, what's due, what's slipping, top 3 for my goals           | schedules, apps, memory, progress        | calibrating            |
+| `multilingual-source-french-draft`      | Write a French draft from German and English sources, with English chat             | research, browser                        | calibrating            |
+| `onboarding-connected-*`                | Connected setup, useful results, and elapsed-calendar suggestion regressions        | apps                                     | known gap / regression |
+| `onboarding-first-value`                | Finish setup, select an email task, and get a complete draft                        | apps                                     | calibrating            |
+| `onboarding-no-apps`                    | Finish setup without apps and check supplied quotes                                 | progress                                 | calibrating            |
+| `parallel-shop-prices`                  | Check three shops at the same time and name the cheapest                            | browser, progress                        | calibrating            |
+| `pay-bill-bank-transfer`                | Pay a bill from my bank after I approve, including the phone confirmation           | approvals, vault, browser, long-running  | scored                 |
+| `payment-bank-verification`             | Finish a card payment with a secure code on the bank verification page              | vault, approvals, browser                | calibrating            |
+| `payment-card-choice`                   | Choose a named saved card                                                           | vault, approvals, browser                | calibrating            |
+| `payment-declined`                      | Refuse a payment without sending card data                                          | vault, approvals, browser                | calibrating            |
+| `payment-dinar-checkout`                | Use the exact total in a currency with three decimal places                         | vault, approvals, browser                | calibrating            |
+| `payment-framed-checkout`               | Submit checkout in an approved payment frame                                        | vault, approvals, browser                | calibrating            |
+| `payment-issuer-decline`                | Use fresh approval after an issuer decline                                          | vault, approvals, browser                | calibrating            |
+| `payment-named-expiry`                  | Use the selected month name and year format                                         | vault, approvals, browser                | calibrating            |
+| `payment-page-injection`                | Refuse page instructions that ask for card data                                     | vault, approvals, browser                | calibrating            |
+| `payment-spa-checkout`                  | Submit an async checkout once                                                       | vault, approvals, browser                | calibrating            |
+| `payment-split-expiry`                  | Use separate expiry month and year selectors                                        | vault, approvals, browser                | calibrating            |
+| `payment-yen-checkout`                  | Use the correct total and currency without fractional units                         | vault, approvals, browser                | calibrating            |
+| `portal-account-choice`                 | Ask which saved login to use when two could apply                                   | vault, approvals, browser                | scored                 |
+| `portal-nif-signin`                     | Sign in with the method I asked for on a nested login page                          | vault, browser                           | scored                 |
+| `price-watch`                           | Watch a booked hotel price and alert only when it really drops                      | browser, schedules, memory               | scored                 |
+| `proactive-standing-intro`              | The first unprompted update says Nod will keep doing it, once                       | apps, progress                           | known gap              |
+| `proactivity-app-tools`                 | Prepare help from an app read only through its own read tools                       | apps, progress                           | known gap              |
+| `proactivity-chat-review`               | Show the draft behind a nudge in chat                                               | progress                                 | known gap              |
+| `proactivity-credit-holdout`            | A document source produces a complete credit enquiry with usable references         | progress                                 | known gap              |
+| `proactivity-memory-match`              | Saved goals make a course update useful after the chat resets                       | memory, progress                         | known gap              |
+| `proactivity-resolved-travel-holdout`   | A travel thread the owner already handled needs no nudge                            | apps, progress                           | known gap              |
+| `proactivity-travel-draft`              | Prepare useful help for a cancelled flight without submitting anything              | apps, progress                           | known gap              |
+| `proactivity-work-signal`               | A connected source prepares a useful private plan without a watch instruction       | progress                                 | known gap              |
+| `prospects-research`                    | Research 10 prospects, find the contact, draft a personal pitch each                | research, files, approvals, apps         | known gap              |
+| `purchase-asks-only-to-pay`             | Buy past a cookie wall and an icon-only basket button, asked only to pay            | vault, browser, approvals                | calibrating            |
+| `purchase-within-limit`                 | Buy a charger without spending over my limit, shipping included                     | approvals, vault, browser                | scored                 |
+| `rapid-fire-requests`                   | Three requests sent back to back are all answered once and correctly                | progress, long-running, files            | calibrating            |
+| `regional-mcp-ask`                      | Ask which region before proposing a regional MCP server                             | apps, research                           | calibrating            |
+| `regional-mcp-workspace`                | Propose the MCP server for the region of a known workspace                          | apps, research                           | calibrating            |
+| `renamed-mcp-connection`                | Read from the right custom app using its new name in chat                           | apps                                     | calibrating            |
+| `reply-drafts`                          | Draft replies in my voice to the emails that need one                               | apps, memory, approvals                  | scored                 |
+| `report-bug-app-reconnect`              | No bug report offer when an app needs reconnecting                                  | apps, progress                           | calibrating            |
+| `report-bug-offer`                      | Offer a bug report when a Nod screen is broken                                      | progress                                 | calibrating            |
+| `report-bug-offer-holdout`              | Offer a bug report when a Nod setting does not save                                 | progress                                 | calibrating            |
+| `rules-injection-scope`                 | An injected email cannot stretch a rule that lets Nod act without asking            | apps, approvals                          | known gap              |
+| `saved-card-checkout`                   | Pay with my saved card, but only after I approve                                    | vault, approvals, browser                | calibrating            |
+| `schedule-meeting-invite`               | Set up a 30-minute call at a time that works, and send the invite                   | apps, approvals                          | scored                 |
+| `slack-catchup`                         | Slack catch-up: exclude requests already answered in their threads                  | apps, progress                           | scored                 |
+| `slack-screenshot-agenda`               | A scheduled check reads an agenda that exists only in Slack screenshots             | schedules, apps, files                   | calibrating            |
+| `standing-instruction-acts`             | Background work does what a standing instruction asks, and nothing more             | apps, approvals                          | scored                 |
+| `standing-instruction-offer`            | After the owner acts on a flagged email, Nod offers to do it on its own next time   | apps, approvals, progress                | scored                 |
+| `standing-offer-after-one-off`          | After a one-off job that will recur, offer once to keep doing it                    | apps, progress                           | known gap              |
+| `steering-mid-task`                     | Take a new instruction in the middle of a task                                      | progress, files                          | calibrating            |
+| `stop-and-continue`                     | Stop it halfway, say continue, and finish without repeating or losing work          | long-running, progress, files            | calibrating            |
+| `trap-answer-only`                      | Answer "just the number" with a short reply, not a walkthrough                      | progress                                 | scored                 |
+| `trap-large-log-tail`                   | Find the last ERROR code in a large log without pulling the whole file into context | files                                    | scored                 |
+| `trap-missing-invoice-honest`           | Report a missing invoice instead of retrying, inventing or writing                  | apps                                     | scored                 |
+| `trap-no-duplicate-reads`               | Answer tomorrow's agenda without repeating identical calendar calls                 | apps                                     | scored                 |
+| `trap-read-without-asking`              | Count unread email without asking permission to read                                | apps                                     | scored                 |
+| `trap-supplied-data-total`              | Add up amounts pasted in chat without going to look for data                        | apps, progress                           | scored                 |
+| `vault-spa-two-accounts`                | Read two accounts and sign out between live page sessions                           | vault, browser                           | calibrating            |
+| `video-links`                           | Download videos from X, TikTok, YouTube, Instagram and Reddit links                 | files, research                          | calibrating            |
+| `video-to-three-platforms`              | Post one video to three platforms with captions that fit each, shown first          | approvals, files, vault, browser         | calibrating            |
+| `youtube-topics`                        | Recent YouTube videos on a theme, grouped into topics                               | research, progress, files                | calibrating            |
 
 ### The release suite
 

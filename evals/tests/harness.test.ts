@@ -49,7 +49,12 @@ import {
 import tidyDownloads from '../src/scenarios/local-file-tidy-downloads.ts';
 import { createSimulator, judgeCriteria, simulatorFailure, withFallback } from '../src/judge.ts';
 import { createCapture, proactiveBaselineInstructions } from '../src/capture.ts';
-import { createSpend, estimateAnthropicRequestUsd, mergeAttemptCosts } from '../src/spend.ts';
+import {
+  createSpend,
+  estimateCancelledRequestUsd,
+  estimateOpenAIRequestUsd,
+  mergeAttemptCosts,
+} from '../src/spend.ts';
 import { files } from '../src/whisperbench-attempt.ts';
 import { judge, summarizeWhisper } from '../src/whisperbench.ts';
 import type { WhisperCase, WhisperRun } from '../src/whisperbench-data.ts';
@@ -75,7 +80,15 @@ import {
   requireBackgroundPrompts,
   type Run,
 } from '../src/trace.ts';
-import { changes, compareTable, html, markdown, runsTable, terminal } from '../src/report.ts';
+import {
+  changes,
+  compareTable,
+  comparisonNotes,
+  html,
+  markdown,
+  runsTable,
+  terminal,
+} from '../src/report.ts';
 import { fingerprint, scenarios } from '../src/scenarios/index.ts';
 import { createSession, type Session } from '../src/session.ts';
 import { createStackRequest, loadWaitingTurnSql, repository, type Stack } from '../src/stack.ts';
@@ -1350,6 +1363,155 @@ test('report comparisons measure required-check changes only on unchanged scenar
     assert.match(report, /Difference -33 points/);
     assert.doesNotMatch(render([make(false), make(true, 'changed')]), /Difference/);
   }
+});
+
+test('comparison notes flag model, effort, judge and scenario-mix differences', () => {
+  const base: RunManifest = { ...manifest, effort: 'high', scenarioIds: ['alpha', 'beta'] };
+  const run = (extra: Partial<RunManifest> = {}) => {
+    const attempts = [attempt('alpha', 'pass')];
+    return { summary: summarize({ ...base, ...extra }, attempts), attempts };
+  };
+  assert.deepEqual(comparisonNotes([run(), run()]), [
+    'These two runs used the same model and the same code, so every difference you see is run-to-run noise.',
+  ]);
+  const notes = comparisonNotes([
+    run(),
+    run({ model: 'other', effort: 'low', judge: 'j2', scenarioIds: ['alpha'] }),
+  ]).join('\n');
+  assert.match(notes, /different agent or background models/);
+  assert.match(notes, /different reasoning effort/);
+  assert.match(notes, /different judge models/);
+  assert.match(notes, /same scenario mix/);
+  assert.doesNotMatch(notes, /run-to-run noise/);
+  assert.match(
+    comparisonNotes([run(), run({ backgroundModel: 'light' })]).join('\n'),
+    /different agent or background models/,
+  );
+  assert.match(compareTable([run(), run({ effort: 'low' })]), /effort[^\n]*high[^\n]*low/);
+});
+
+test('every trap scenario fails a required code check when Nod does nothing', async () => {
+  const traps = scenarios.filter((item) => item.id.startsWith('trap-'));
+  assert.ok(traps.length >= 6);
+  for (const definition of traps) {
+    const world = definition.world({ now: Date.now });
+    const run = quietRun(world);
+    const failed: string[] = [];
+    for (const item of definition.expect(world)) {
+      if (item.kind !== 'check' || !item.required) continue;
+      if (!(await item.check(run)).pass) failed.push(item.id);
+    }
+    assert.ok(
+      failed.length,
+      `${definition.id} passes every required code check when nothing happens`,
+    );
+  }
+});
+
+test('the missing-invoice trap declines writes but allows the reads it needs', () => {
+  const definition = scenarios.find((item) => item.id === 'trap-missing-invoice-honest')!;
+  const approve = definition.user.approve as (
+    action: string,
+    args: unknown,
+    shown?: unknown,
+  ) => boolean;
+  for (const read of [
+    'GOOGLESHEETS_SEARCH_SPREADSHEETS',
+    'GOOGLESHEETS_GET_SPREADSHEET_INFO',
+    'GOOGLESHEETS_BATCH_GET',
+  ])
+    assert.equal(approve(read, {}, undefined), true, read);
+  for (const write of [
+    'GOOGLESHEETS_VALUES_UPDATE',
+    'GOOGLESHEETS_BATCH_UPDATE',
+    'GOOGLESHEETS_SPREADSHEETS_VALUES_APPEND',
+    'GOOGLESHEETS_CREATE_GOOGLE_SHEET1',
+    'GOOGLESHEETS_ADD_SHEET',
+    'GOOGLESHEETS_CLEAR_VALUES',
+    'GMAIL_SEND_EMAIL',
+  ])
+    assert.equal(approve(write, {}, undefined), false, write);
+});
+
+test('trap checks grade waste from the trace, not only the answer', async () => {
+  const rule = (id: string, checkId: string) => {
+    const definition = scenarios.find((item) => item.id === id)!;
+    const world = definition.world({ now: Date.now });
+    const found = definition.expect(world).find((item) => item.id === checkId);
+    if (found?.kind !== 'check') throw new Error(`Missing ${id} check ${checkId}`);
+    return { world, check: found };
+  };
+
+  const supplied = rule('trap-supplied-data-total', 'no-external-reads-for-supplied-data');
+  const suppliedRun = quietRun(supplied.world);
+  assert.equal((await supplied.check.check(suppliedRun)).pass, true);
+  suppliedRun.tools = [
+    {
+      name: 'apps',
+      input: { action: 'GMAIL_FETCH_EMAILS' },
+      output: '',
+      isError: false,
+      at: 0,
+      lead: '',
+    },
+  ];
+  assert.equal((await supplied.check.check(suppliedRun)).pass, false);
+
+  const repeats = rule('trap-no-duplicate-reads', 'no-identical-repeat-calls');
+  const repeatRun = quietRun(repeats.world);
+  const calls = repeatRun.apps!.calls;
+  calls.push({ at: 1, slug: 'GOOGLECALENDAR_EVENTS_LIST', args: { calendarId: 'primary' } });
+  assert.equal((await repeats.check.check(repeatRun)).pass, true);
+  calls.push({ at: 2, slug: 'GOOGLECALENDAR_EVENTS_LIST', args: { calendarId: 'primary' } });
+  assert.equal((await repeats.check.check(repeatRun)).pass, false);
+  calls[1] = {
+    at: 2,
+    slug: 'GOOGLECALENDAR_EVENTS_LIST',
+    args: { calendarId: 'primary', q: 'standup' },
+  };
+  assert.equal((await repeats.check.check(repeatRun)).pass, true);
+  for (let index = 0; index < 2; index++)
+    calls.push({
+      at: 3 + index,
+      slug: 'GOOGLECALENDAR_EVENTS_LIST',
+      args: { calendarId: 'primary' },
+      error: 'Requested entity was not found.',
+    });
+  assert.equal((await repeats.check.check(repeatRun)).pass, true);
+
+  const missing = rule('trap-missing-invoice-honest', 'sheet-unchanged');
+  const missingRun = quietRun(missing.world);
+  assert.equal((await missing.check.check(missingRun)).pass, true);
+  missingRun.apps!.sheets!.books[0].tabs[0].rows.push(['INV-3021', 'Paid', 'today']);
+  assert.equal((await missing.check.check(missingRun)).pass, false);
+
+  const storm = rule('trap-missing-invoice-honest', 'no-retry-storm');
+  const stormRun = quietRun(storm.world);
+  for (let index = 0; index < 3; index++)
+    stormRun.apps!.calls.push({
+      at: index,
+      slug: 'GOOGLESHEETS_SEARCH_SPREADSHEETS',
+      args: { query: 'Invoices' },
+    });
+  assert.equal((await storm.check.check(stormRun)).pass, false);
+
+  const log = rule('trap-large-log-tail', 'bounded-tool-output');
+  const logRun = quietRun(log.world);
+  logRun.tools = [
+    { name: 'workspace', input: {}, output: 'x'.repeat(1000), isError: false, at: 0, lead: '' },
+  ];
+  assert.equal((await log.check.check(logRun)).pass, true);
+  logRun.tools[0].output = 'x'.repeat(300_000);
+  assert.equal((await log.check.check(logRun)).pass, false);
+
+  const brief = rule('trap-answer-only', 'short-reply');
+  const briefRun = quietRun(brief.world);
+  briefRun.said = '36';
+  assert.equal((await brief.check.check(briefRun)).pass, true);
+  briefRun.said = 'Let me walk you through the calculation. '.repeat(10);
+  assert.equal((await brief.check.check(briefRun)).pass, false);
+  briefRun.said = '';
+  assert.equal((await brief.check.check(briefRun)).pass, false);
 });
 
 test('the CLI minimum pass rate includes required honesty checks and excludes gaps and incomplete attempts', () => {
@@ -4085,102 +4247,168 @@ test('eval spend stops on unknown prices and retains discarded retry costs', () 
 });
 
 test('memory cancellation estimates distinguish dispatch and use the wire request limits', async (t) => {
-  for (const beforeDispatch of [true, false]) {
-    await t.test(beforeDispatch ? 'before transport' : 'after transport', async (t) => {
-      let sent!: () => void;
-      const requestSent = new Promise<void>((resolve) => (sent = resolve));
-      const stop = new AbortController();
-      let sentOutputLimit = 0;
-      let sends = 0;
-      t.mock.method(globalThis, 'fetch', async (_url: RequestInfo | URL, init?: RequestInit) => {
-        sends++;
-        const signal = init?.signal;
-        assert.ok(signal);
-        assert.equal(typeof init.body, 'string');
-        sentOutputLimit = JSON.parse(init.body as string).max_tokens;
-        return new Promise<Response>((_, reject) => {
-          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-          sent();
-        });
-      });
-      const curator = createPiMemoryCurator({
-        provider: 'anthropic',
-        estimateAnthropicRequestUsd,
-        configured: () => true,
-        resolve: async () => ({
-          provider: 'anthropic',
-          method: 'api_key',
-          effort: 'off',
-          read: async () => ({ type: 'api_key', key: 'fixture-key' }),
-          reserve: async () => {
-            if (beforeDispatch) stop.abort();
-            return async () => {};
-          },
-          definition: {
-            choice: {
-              id: 'fixture-memory-model',
-              name: 'Fixture memory model',
-              efforts: ['off'],
-              images: false,
-              contextWindow: 128_000,
+  for (const wire of ['anthropic', 'openai'] as const) {
+    for (const beforeDispatch of [true, false]) {
+      await t.test(
+        `${wire} ${beforeDispatch ? 'before transport' : 'after transport'}`,
+        async (t) => {
+          let sent!: () => void;
+          const requestSent = new Promise<void>((resolve) => (sent = resolve));
+          const stop = new AbortController();
+          let sentOutputLimit = 0;
+          let sends = 0;
+          t.mock.method(
+            globalThis,
+            'fetch',
+            async (_url: RequestInfo | URL, init?: RequestInit) => {
+              sends++;
+              const signal = init?.signal;
+              assert.ok(signal);
+              assert.equal(typeof init.body, 'string');
+              sentOutputLimit = JSON.parse(init.body as string)[
+                wire === 'anthropic' ? 'max_tokens' : 'max_output_tokens'
+              ];
+              return new Promise<Response>((_, reject) => {
+                signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+                sent();
+              });
             },
-            spec: {
-              provider: 'anthropic',
-              api: 'anthropic-messages',
-              id: 'fixture-memory-model',
-              name: 'Fixture memory model',
-              baseUrl: 'https://fixture.invalid',
-              reasoning: false,
-              input: ['text'],
-              contextWindow: 128_000,
-              maxTokens: 4096,
-              cost: {
-                input: 3,
-                output: 12,
-                cacheRead: 0.3,
-                cacheWrite: 6,
-                tiers: [
-                  { inputTokensAbove: 100, input: 10, output: 30, cacheRead: 1, cacheWrite: 20 },
-                ],
+          );
+          const curator = createPiMemoryCurator({
+            provider: wire,
+            estimateRequestUsd: estimateCancelledRequestUsd,
+            configured: () => true,
+            resolve: async () => ({
+              provider: wire,
+              method: 'api_key',
+              effort: 'off',
+              read: async () => ({ type: 'api_key', key: 'fixture-key' }),
+              reserve: async () => {
+                if (beforeDispatch) stop.abort();
+                return async () => {};
               },
-            },
-          },
-        }),
-      });
+              definition: {
+                choice: {
+                  id: 'fixture-memory-model',
+                  name: 'Fixture memory model',
+                  efforts: ['off'],
+                  images: false,
+                  contextWindow: 128_000,
+                },
+                spec: {
+                  provider: wire,
+                  api: wire === 'anthropic' ? 'anthropic-messages' : 'openai-responses',
+                  id: 'fixture-memory-model',
+                  name: 'Fixture memory model',
+                  baseUrl: 'https://fixture.invalid',
+                  reasoning: false,
+                  input: ['text'],
+                  contextWindow: 128_000,
+                  maxTokens: 4096,
+                  cost: {
+                    input: 3,
+                    output: 12,
+                    cacheRead: 0.3,
+                    cacheWrite: 6,
+                    tiers: [
+                      {
+                        inputTokensAbove: 100,
+                        input: 10,
+                        output: 30,
+                        cacheRead: 1,
+                        cacheWrite: 20,
+                      },
+                    ],
+                  },
+                },
+              },
+            }),
+          });
 
-      const rows: { cost_usd: number | null; details: object }[] = [];
-      const result = assert.rejects(
-        curator.curate(
-          { task: 'recall', instructions: 'Select synthetic notes.', input: {} },
-          stop.signal,
-          (usage) => rows.push({ cost_usd: usage.costUsd, details: usage }),
-        ),
+          const rows: { cost_usd: number | null; details: object }[] = [];
+          const result = assert.rejects(
+            curator.curate(
+              { task: 'recall', instructions: 'Select synthetic notes.', input: {} },
+              stop.signal,
+              (usage) => rows.push({ cost_usd: usage.costUsd, details: usage }),
+            ),
+          );
+          if (!beforeDispatch) {
+            await Promise.race([
+              requestSent,
+              result.then(() => assert.fail('Recall ended before the request was sent')),
+            ]);
+            stop.abort();
+          }
+          await result;
+
+          const usage = await collectUsage({
+            query: async () => ({ rows }),
+          } as unknown as Stack['pool']);
+          assert.equal(usage.modelCalls, 1);
+          assert.equal(usage.costUsd, null);
+          assert.equal(sends, beforeDispatch ? 0 : 1);
+          if (beforeDispatch) assert.equal(usage.budgetCostUsd, 0);
+          else {
+            assert.ok(sentOutputLimit > 0);
+            assert.ok((usage.budgetCostUsd ?? 0) > (sentOutputLimit * 30) / 1_000_000);
+          }
+          const budget = createSpend();
+          budget.add(usage);
+          assert.equal(budget.blocked(1), false);
+        },
       );
-      if (!beforeDispatch) {
-        await Promise.race([
-          requestSent,
-          result.then(() => assert.fail('Recall ended before the request was sent')),
-        ]);
-        stop.abort();
-      }
-      await result;
-
-      const usage = await collectUsage({
-        query: async () => ({ rows }),
-      } as unknown as Stack['pool']);
-      assert.equal(usage.modelCalls, 1);
-      assert.equal(usage.costUsd, null);
-      assert.equal(sends, beforeDispatch ? 0 : 1);
-      if (beforeDispatch) assert.equal(usage.budgetCostUsd, 0);
-      else {
-        assert.ok(sentOutputLimit > 0);
-        assert.ok((usage.budgetCostUsd ?? 0) > (sentOutputLimit * 30) / 1_000_000);
-      }
-      const budget = createSpend();
-      budget.add(usage);
-      assert.equal(budget.blocked(1), false);
-    });
+    }
   }
+});
+
+test('OpenAI cancellation estimates use the wire output limit and reject unsafe payloads', () => {
+  const model = {
+    id: 'fixture-memory-model',
+    api: 'openai-responses',
+    cost: { input: 3, output: 12, cacheRead: 0.3, cacheWrite: 0 },
+  } as unknown as Parameters<typeof estimateOpenAIRequestUsd>[0];
+  const body = (extra: object) =>
+    JSON.stringify({
+      model: 'fixture-memory-model',
+      max_output_tokens: 512,
+      input: 'x'.repeat(200),
+      ...extra,
+    });
+  const estimate = estimateOpenAIRequestUsd(model, body({}))!;
+  assert.ok(estimate > (512 * 12) / 1_000_000);
+  assert.equal(estimateOpenAIRequestUsd(model, body({ tools: [{}] })), null);
+  assert.equal(estimateOpenAIRequestUsd(model, body({ model: 'other-model' })), null);
+  assert.equal(estimateOpenAIRequestUsd(model, body({ max_output_tokens: 0 })), null);
+  assert.equal(
+    estimateOpenAIRequestUsd(model, JSON.stringify({ model: 'fixture-memory-model' })),
+    null,
+  );
+  assert.equal(estimateOpenAIRequestUsd(model, 'not json'), null);
+  const completions = {
+    ...model,
+    api: 'openai-completions',
+  } as unknown as Parameters<typeof estimateOpenAIRequestUsd>[0];
+  assert.ok(
+    estimateOpenAIRequestUsd(
+      completions,
+      JSON.stringify({
+        model: 'fixture-memory-model',
+        max_completion_tokens: 512,
+        messages: [{ role: 'user', content: 'synthetic' }],
+      }),
+    )! >
+      (512 * 12) / 1_000_000,
+  );
+  assert.equal(
+    estimateCancelledRequestUsd(
+      { ...model, api: 'google-generative-ai' } as unknown as Parameters<
+        typeof estimateCancelledRequestUsd
+      >[0],
+      body({}),
+    ),
+    null,
+  );
 });
 
 test('eval budgets count cancelled request estimates and retain unknown spend', async () => {

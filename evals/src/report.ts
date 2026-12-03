@@ -150,6 +150,7 @@ function metrics(runs: Loaded[]): Array<[string, string[]] | undefined> {
           ],
         ]
       : []),
+    ['effort', each((summary) => summary.manifest.effort ?? 'high')],
     [
       'attempts completed',
       each((summary) => `${summary.coverage.completed}/${summary.coverage.expected ?? '?'}`),
@@ -319,6 +320,38 @@ export function verdictMarkdown(
       `Out of the gate until proven again because they changed: ${context.skipped.map((id) => `\`${id}\``).join(', ')}.`,
     );
   return lines.join('\n');
+}
+
+export function comparisonNotes(runs: Loaded[]) {
+  const manifests = runs.map((run) => run.summary.manifest);
+  const differs = (pick: (manifest: RunSummary['manifest']) => string | undefined) =>
+    new Set(manifests.map(pick)).size > 1;
+  const notes: string[] = [];
+  if (differs((manifest) => `${manifest.model}|${manifest.backgroundModel ?? ''}`))
+    notes.push(
+      'Note: these runs used different agent or background models, so differences mix the model change with everything else.',
+    );
+  if (differs((manifest) => manifest.effort ?? 'high'))
+    notes.push(
+      'Note: these runs used different reasoning effort levels. Cost and latency are not comparable across effort.',
+    );
+  if (differs((manifest) => manifest.judge))
+    notes.push('Note: these runs used different judge models.');
+  if (differs((manifest) => [...(manifest.scenarioIds ?? [])].sort().join(',')))
+    notes.push(
+      'Note: these runs did not run the same scenario mix, because of time-window skips or different selections. Compare the per-scenario rows, not the totals.',
+    );
+  if (
+    runs.length === 2 &&
+    manifests[0].model === manifests[1].model &&
+    manifests[0].commit === manifests[1].commit &&
+    !manifests[0].dirty &&
+    !manifests[1].dirty
+  )
+    notes.push(
+      'These two runs used the same model and the same code, so every difference you see is run-to-run noise.',
+    );
+  return notes;
 }
 
 export function compareTable(runs: Loaded[]) {
