@@ -113,6 +113,7 @@ export async function initializeDatabase() {
     CREATE INDEX IF NOT EXISTS turns_parent ON turns(owner_id,parent_turn_id) WHERE parent_turn_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS turns_owner_started ON turns(owner_id,started_at DESC,id DESC) WHERE started_at IS NOT NULL;
     CREATE INDEX IF NOT EXISTS turns_owner_active ON turns(owner_id) WHERE status IN ('queued','running','waiting');
+    CREATE INDEX IF NOT EXISTS turns_owner_message ON turns(owner_id,message_id) WHERE message_id IS NOT NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS turns_proactive_queued ON turns(owner_id,thread_id) WHERE proactive AND source='event' AND status='queued';
     CREATE TABLE IF NOT EXISTS turn_events (
       id uuid PRIMARY KEY, turn_id uuid NOT NULL REFERENCES turns(id), type text NOT NULL,
