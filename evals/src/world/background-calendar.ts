@@ -12,6 +12,10 @@ export function backgroundCalendar(input: {
   minute: number;
   gate: 'read' | 'update';
 }) {
+  const gated =
+    input.gate === 'read'
+      ? ['GOOGLECALENDAR_EVENTS_LIST', 'GOOGLECALENDAR_FIND_EVENT']
+      : ['GOOGLECALENDAR_PATCH_EVENT'];
   return scenario({
     id: input.id,
     title: input.title,
@@ -66,11 +70,7 @@ export function backgroundCalendar(input: {
         return {
           ...session,
           async execute(action, args, accountId) {
-            const match =
-              input.gate === 'read'
-                ? ['GOOGLECALENDAR_EVENTS_LIST', 'GOOGLECALENDAR_FIND_EVENT']
-                : ['GOOGLECALENDAR_PATCH_EVENT'];
-            if (match.includes(action) && !state.held) {
+            if (gated.includes(action) && !state.held) {
               state.held = true;
               entered();
               await released;
@@ -154,7 +154,10 @@ export function backgroundCalendar(input: {
           'event-ran-while-foreground-was-pending',
           (run) => {
             const event = run.turns.find((turn) => turn.id === world.state.backgroundTurnId);
-            const foreground = run.turns.find((turn) => turn.source === 'user' && !turn.background);
+            const held = run.tools.find(
+              (tool) => tool.name === 'apps' && !tool.isError && gated.includes(tool.input?.action),
+            );
+            const foreground = run.turns.find((turn) => turn.id === held?.turnId);
             return {
               pass: Boolean(
                 world.state.held &&
@@ -167,9 +170,15 @@ export function backgroundCalendar(input: {
                 foreground.startedAt <= event.startedAt &&
                 event.startedAt <= event.finishedAt &&
                 event.finishedAt <= world.state.releasedAt &&
-                event.finishedAt < foreground.finishedAt,
+                event.finishedAt < foreground.finishedAt &&
+                foreground.finishedAt >= world.state.releasedAt,
               ),
-              evidence: JSON.stringify({ event, foreground, releasedAt: world.state.releasedAt }),
+              evidence: JSON.stringify({
+                event,
+                held: held && { turnId: held.turnId, action: held.input?.action, at: held.at },
+                foreground,
+                releasedAt: world.state.releasedAt,
+              }),
             };
           },
           { aspect: 'process' },

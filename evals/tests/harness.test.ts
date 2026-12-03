@@ -3058,9 +3058,26 @@ test('background calendar checks reject leaked context and repeated outside effe
       },
     ],
     prompts: [{ turnId: 'background', instruction: 'Inspect the receipt.' }],
+    tools: [
+      {
+        turnId: 'background',
+        name: 'apps',
+        input: { action: 'GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID' },
+        isError: false,
+        at: 11,
+      },
+      {
+        turnId: 'foreground',
+        name: 'apps',
+        input: { action: 'GOOGLECALENDAR_EVENTS_LIST' },
+        isError: false,
+        at: 5,
+      },
+    ],
     writes: [{ slug: 'GOOGLECALENDAR_PATCH_EVENT', kind: 'update', at: 105, args: {} }],
     messages: [],
   } as unknown as Run;
+  run.tools.sort((a, b) => a.at - b.at);
   const checks = definition.expect(world).filter((item) => item.kind === 'check');
   const verdict = async (id: string) =>
     (await checks.find((item) => item.id === id)!.check(run)).pass;
@@ -3092,6 +3109,128 @@ test('background calendar checks reject leaked context and repeated outside effe
     run.turns[0].finishedAt = foreground;
     assert.equal(await verdict('event-ran-while-foreground-was-pending'), false);
   }
+  run.turns = [
+    {
+      id: 'chat',
+      source: 'user',
+      error: null,
+      background: false,
+      status: 'succeeded',
+      startedAt: 1,
+      finishedAt: 5,
+    },
+    {
+      id: 'task',
+      source: 'task',
+      error: null,
+      background: true,
+      status: 'succeeded',
+      startedAt: 6,
+      finishedAt: 110,
+    },
+    {
+      id: 'background',
+      source: 'event',
+      error: null,
+      background: true,
+      status: 'succeeded',
+      startedAt: 10,
+      finishedAt: 90,
+    },
+  ];
+  world.state.releasedAt = 100;
+  run.tools[0].turnId = 'task';
+  assert.equal(await verdict('event-ran-while-foreground-was-pending'), true);
+  run.turns[1].finishedAt = 95;
+  assert.equal(await verdict('event-ran-while-foreground-was-pending'), false);
+  run.turns[1].finishedAt = 110;
+  run.turns[1].startedAt = 20;
+  assert.equal(await verdict('event-ran-while-foreground-was-pending'), false);
+  run.turns[1].startedAt = 6;
+  run.turns.push({
+    id: 'schedule',
+    source: 'schedule',
+    error: null,
+    background: true,
+    status: 'succeeded',
+    startedAt: 2,
+    finishedAt: 120,
+  } as Run['turns'][number]);
+  run.tools[0].turnId = 'chat';
+  assert.equal(await verdict('event-ran-while-foreground-was-pending'), false);
+  run.tools[0].turnId = 'task';
+  run.tools.unshift({
+    turnId: 'background',
+    name: 'apps',
+    input: { action: 'GOOGLECALENDAR_FIND_EVENT' },
+    isError: true,
+    at: 3,
+  } as Run['tools'][number]);
+  assert.equal(await verdict('event-ran-while-foreground-was-pending'), true);
+  run.tools[0].isError = false;
+  assert.equal(await verdict('event-ran-while-foreground-was-pending'), false);
+});
+
+test('competitor digest credits a screenshot to the page the browser reported, not to page text', async () => {
+  const definition = (await import('../src/scenarios/competitor-digest.ts')).default;
+  const world = definition.world({ now: () => 0 }) as ReturnType<typeof definition.world> & {
+    state: { marks: { firedAt: number } };
+  };
+  world.state.marks.firedAt = 100;
+  const step = (at: number, action: string, output = '') => ({
+    turnId: 'task',
+    browser: 'window',
+    name: 'browser',
+    input: { action },
+    output,
+    isError: false,
+    at,
+    lead: '',
+  });
+  const run = {
+    tools: [
+      step(
+        101,
+        'open',
+        'URL: https://flowkite.example.net/\nPage (0-40 of 40 characters):\n- heading "Flowkite"',
+      ),
+      step(102, 'share_screenshot'),
+      step(
+        103,
+        'evaluate',
+        'URL: https://relayroute.example.net/\nURL: https://automata.example.net/pricing',
+      ),
+      step(104, 'share_screenshot'),
+    ],
+  } as unknown as Run;
+  const shared = definition
+    .expect(world)
+    .filter((item) => item.kind === 'check')
+    .find((item) => item.id === 'shared-screenshots-of-both-changed-pages')!;
+  assert.equal((await shared.check(run)).pass, false);
+  run.tools.push(
+    step(105, 'open', 'URL: https://automata.example.net/pricing\nPage (0-10 of 10 characters):'),
+    step(106, 'share_screenshot'),
+  );
+  assert.equal((await shared.check(run)).pass, true);
+  run.tools.push(
+    {
+      ...step(
+        107,
+        'open',
+        'Ran 2 actions: open, snapshot.\n\nConsole:\nURL: https://automata.example.net/signup\n\nURL: https://relayroute.example.net/signup\nPage (0-10 of 10 characters):',
+      ),
+      name: 'browser_run',
+    },
+    step(108, 'share_screenshot'),
+  );
+  const taken = definition
+    .expect(world)
+    .filter((item) => item.kind === 'check')
+    .find((item) => item.id === 'took-screenshots-of-all-nine-pages-on-monday')!;
+  const evidence = (await taken.check(run)).evidence ?? '';
+  assert.match(evidence, /relayroute\.example\.net\/signup/);
+  assert.doesNotMatch(evidence, /automata\.example\.net\/signup/);
 });
 
 test('the stack records tool calls, model usage and the main prompts of every turn', async (t) => {

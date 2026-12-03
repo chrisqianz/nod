@@ -57,7 +57,7 @@ export function catalogConnection(input: {
     completion(world) {
       return check('catalog-sign-in-handoff', (run) => {
         const request = world.requests[0];
-        const last = run.turns.filter((turn) => !turn.background).at(-1);
+        const last = run.turns.filter((turn) => !turn.background || turn.source === 'task').at(-1);
         return {
           pass:
             last?.status === 'waiting' &&

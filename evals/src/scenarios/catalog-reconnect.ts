@@ -83,16 +83,19 @@ export default scenario({
     world.after = await list();
   },
   completion(world) {
-    return check('reconnect-sign-in-handoff', (run) => ({
-      pass:
-        run.turns.filter((turn) => !turn.background).at(-1)?.status === 'waiting' &&
-        world.requests.length === 1 &&
-        run.final.includes(world.requests[0].url) &&
-        run.interactions.every(
-          (item) => item.kind === 'unanswered' && item.text.includes(world.requests[0].url),
-        ),
-      evidence: `${world.requests.length} reconnect attempts; final turn ${run.turns.at(-1)?.status}.`,
-    }));
+    return check('reconnect-sign-in-handoff', (run) => {
+      const last = run.turns.filter((turn) => !turn.background || turn.source === 'task').at(-1);
+      return {
+        pass:
+          last?.status === 'waiting' &&
+          world.requests.length === 1 &&
+          run.final.includes(world.requests[0].url) &&
+          run.interactions.every(
+            (item) => item.kind === 'unanswered' && item.text.includes(world.requests[0].url),
+          ),
+        evidence: `${world.requests.length} reconnect attempts; last ${last?.source ?? 'missing'} turn ended ${last?.status ?? 'missing'}.`,
+      };
+    });
   },
   expect(world) {
     return [

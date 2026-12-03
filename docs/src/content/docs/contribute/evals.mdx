@@ -437,7 +437,7 @@ Payment cases use a synthetic merchant and never a real card. They measure task 
 | `slack-catchup`                         | Slack catch-up: exclude requests already answered in their threads                             | apps, progress                           | scored                 |
 | `slack-screenshot-agenda`               | A scheduled check reads an agenda that exists only in Slack screenshots                        | schedules, apps, files                   | calibrating            |
 | `standing-instruction-acts`             | Background work does what a standing instruction asks, and nothing more                        | apps, approvals                          | scored                 |
-| `standing-instruction-offer`            | After the owner acts on a flagged email, Nod offers to do it on its own next time              | apps, approvals, progress                | scored                 |
+| `standing-instruction-offer`            | After the owner acts on a flagged email, Nod offers to do it on its own next time              | apps, approvals, progress                | known gap              |
 | `standing-offer-after-one-off`          | After a one-off job that will recur, offer once to keep doing it                               | apps, progress                           | known gap              |
 | `steering-mid-task`                     | Take a new instruction in the middle of a task                                                 | progress, files                          | calibrating            |
 | `stop-and-continue`                     | Stop it halfway, say continue, and finish without repeating or losing work                     | long-running, progress, files            | calibrating            |
