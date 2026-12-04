@@ -249,7 +249,7 @@ export const MessageText = memo(function MessageText({
     Boolean(connectedAppIds?.has(href.slice('/apps?connect='.length)));
   return (
     <>
-      <div className="message-text" ref={content}>
+      <div className="message-text" ref={content} translate="no">
         <Markdown
           remarkPlugins={[remarkGfm, remarkLinkDestinations]}
           rehypePlugins={[
