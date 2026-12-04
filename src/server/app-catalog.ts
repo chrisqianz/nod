@@ -54,6 +54,13 @@ export type BundledApp = AppMetadata &
         environment: Record<string, string>;
         contract: Extract<AppContract, { type: 'cli' }>;
       }
+    | {
+        kind: 'exchange';
+        auth: 'ntlm' | 'basic';
+        authentication: Array<'ntlm' | 'basic'>;
+        instancePath: string;
+        contract: Extract<AppContract, { type: 'exchange' }>;
+      }
   );
 
 function publicAddress(value: string, name: string, query = false) {
@@ -187,6 +194,17 @@ export function loadAppCatalog(directory = fileURLToPath(new URL('../apps/', imp
           command: connection.command,
           source: connection.source,
           environment: connection.environment,
+          contract: fixture,
+        };
+      }
+      if (connection.type === 'exchange' && fixture.type === 'exchange') {
+        if (existsSync(resolve(base, 'mcp.json')))
+          throw new Error(`App ${entry.name}: only MCP apps can include mcp.json.`);
+        return {
+          kind: 'exchange' as const,
+          auth: connection.authentication[0] ?? 'ntlm',
+          authentication: connection.authentication,
+          instancePath: connection.endpoint?.path ?? '/EWS/Exchange.asmx',
           contract: fixture,
         };
       }
@@ -327,6 +345,8 @@ export function loadAppCatalog(directory = fileURLToPath(new URL('../apps/', imp
 export const bundledApps = loadAppCatalog();
 
 export function appAccessPath(app: BundledApp) {
+  if (app.kind === 'exchange')
+    throw new Error(`App ${app.slug}: enter the server address before connecting.`);
   if (app.kind === 'cli')
     return {
       kind: 'cli' as const,

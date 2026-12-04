@@ -105,7 +105,11 @@
               }
             }
           },
-          "required": ["type", "server", "authentication"],
+          "required": [
+            "type",
+            "server",
+            "authentication"
+          ],
           "additionalProperties": false
         },
         {
@@ -126,7 +130,10 @@
               "prefixItems": [
                 {
                   "type": "string",
-                  "enum": ["bearer", "x-api-key"]
+                  "enum": [
+                    "bearer",
+                    "x-api-key"
+                  ]
                 }
               ],
               "items": false,
@@ -137,7 +144,9 @@
               "type": "object",
               "propertyNames": {
                 "type": "string",
-                "enum": ["token"]
+                "enum": [
+                  "token"
+                ]
               },
               "additionalProperties": {
                 "type": "string",
@@ -147,7 +156,11 @@
               }
             }
           },
-          "required": ["type", "server", "authentication"],
+          "required": [
+            "type",
+            "server",
+            "authentication"
+          ],
           "additionalProperties": false
         },
         {
@@ -169,7 +182,10 @@
                   "pattern": "^\\/(?:[a-zA-Z0-9_-]+\\/)*[a-zA-Z0-9_-]+$"
                 }
               },
-              "required": ["source", "path"],
+              "required": [
+                "source",
+                "path"
+              ],
               "additionalProperties": false
             },
             "authentication": {
@@ -192,7 +208,10 @@
               "type": "object",
               "propertyNames": {
                 "type": "string",
-                "enum": ["address", "token"]
+                "enum": [
+                  "address",
+                  "token"
+                ]
               },
               "additionalProperties": {
                 "type": "string",
@@ -202,7 +221,11 @@
               }
             }
           },
-          "required": ["type", "endpoint", "authentication"],
+          "required": [
+            "type",
+            "endpoint",
+            "authentication"
+          ],
           "additionalProperties": false
         },
         {
@@ -303,7 +326,9 @@
                   ]
                 },
                 "response_types_supported": {
-                  "default": ["code"],
+                  "default": [
+                    "code"
+                  ],
                   "type": "array",
                   "prefixItems": [
                     {
@@ -316,7 +341,9 @@
                   "maxItems": 1
                 },
                 "code_challenge_methods_supported": {
-                  "default": ["S256"],
+                  "default": [
+                    "S256"
+                  ],
                   "type": "array",
                   "prefixItems": [
                     {
@@ -329,7 +356,9 @@
                   "maxItems": 1
                 },
                 "token_endpoint_auth_methods_supported": {
-                  "default": ["none"],
+                  "default": [
+                    "none"
+                  ],
                   "type": "array",
                   "prefixItems": [
                     {
@@ -345,7 +374,11 @@
                   "type": "boolean"
                 }
               },
-              "required": ["issuer", "authorization_endpoint", "token_endpoint"],
+              "required": [
+                "issuer",
+                "authorization_endpoint",
+                "token_endpoint"
+              ],
               "additionalProperties": false
             },
             "clientIdRequired": {
@@ -355,7 +388,9 @@
               "type": "object",
               "propertyNames": {
                 "type": "string",
-                "enum": ["clientId"]
+                "enum": [
+                  "clientId"
+                ]
               },
               "additionalProperties": {
                 "type": "string",
@@ -365,7 +400,11 @@
               }
             }
           },
-          "required": ["type", "url", "authentication"],
+          "required": [
+            "type",
+            "url",
+            "authentication"
+          ],
           "additionalProperties": false
         },
         {
@@ -404,7 +443,9 @@
               "type": "object",
               "propertyNames": {
                 "type": "string",
-                "enum": ["token"]
+                "enum": [
+                  "token"
+                ]
               },
               "additionalProperties": {
                 "type": "string",
@@ -414,7 +455,11 @@
               }
             }
           },
-          "required": ["type", "url", "authentication"],
+          "required": [
+            "type",
+            "url",
+            "authentication"
+          ],
           "additionalProperties": false
         },
         {
@@ -458,7 +503,9 @@
               "type": "object",
               "propertyNames": {
                 "type": "string",
-                "enum": ["token"]
+                "enum": [
+                  "token"
+                ]
               },
               "additionalProperties": {
                 "type": "string",
@@ -468,7 +515,73 @@
               }
             }
           },
-          "required": ["type", "url", "authentication"],
+          "required": [
+            "type",
+            "url",
+            "authentication"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "exchange"
+            },
+            "endpoint": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "type": "string",
+                  "const": "owner"
+                },
+                "path": {
+                  "type": "string",
+                  "pattern": "^\\/(?:[a-zA-Z0-9._-]+\\/)*[a-zA-Z0-9._-]+$"
+                }
+              },
+              "required": [
+                "source",
+                "path"
+              ],
+              "additionalProperties": false
+            },
+            "authentication": {
+              "minItems": 1,
+              "maxItems": 2,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "ntlm",
+                  "basic"
+                ]
+              }
+            },
+            "hints": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "enum": [
+                  "address",
+                  "domain",
+                  "username",
+                  "password"
+                ]
+              },
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+              }
+            }
+          },
+          "required": [
+            "type",
+            "authentication"
+          ],
           "additionalProperties": false
         },
         {
@@ -493,7 +606,9 @@
                       "pattern": "^(?:@[a-z0-9][a-z0-9._-]*\\/)?[a-z0-9][a-z0-9._-]*@\\d+\\.\\d+\\.\\d+(?:-[a-zA-Z0-9.-]+)?$"
                     }
                   },
-                  "required": ["npm"],
+                  "required": [
+                    "npm"
+                  ],
                   "additionalProperties": false
                 },
                 {
@@ -505,7 +620,9 @@
                       "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*==\\d+(?:\\.\\d+)+(?:[a-zA-Z0-9.]+)?$"
                     }
                   },
-                  "required": ["pypi"],
+                  "required": [
+                    "pypi"
+                  ],
                   "additionalProperties": false
                 },
                 {
@@ -529,7 +646,10 @@
                       "pattern": "^[a-f0-9]{64}$"
                     }
                   },
-                  "required": ["url", "sha256"],
+                  "required": [
+                    "url",
+                    "sha256"
+                  ],
                   "additionalProperties": false
                 }
               ]
@@ -577,13 +697,26 @@
               }
             }
           },
-          "required": ["type", "command", "source", "authentication", "environment"],
+          "required": [
+            "type",
+            "command",
+            "source",
+            "authentication",
+            "environment"
+          ],
           "additionalProperties": false
         }
       ]
     }
   },
-  "required": ["$schema", "displayName", "prompts", "requirements", "limitations", "connection"],
+  "required": [
+    "$schema",
+    "displayName",
+    "prompts",
+    "requirements",
+    "limitations",
+    "connection"
+  ],
   "additionalProperties": false,
   "$id": "https://nod.n8n.io/docs/schemas/apps/v1/app.schema.json",
   "title": "Nod app profile v1"

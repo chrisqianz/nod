@@ -1,0 +1,53 @@
+---
+title: Connect on-premises Exchange
+description: Connect an on-premises Exchange mailbox and calendar to Nod with NTLM or Basic sign-in.
+sidebar:
+  order: 7
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+Nod can connect to an on-premises Exchange server through Exchange Web Services (EWS). The connection appears in **Apps** and in the email step of onboarding, next to Gmail and Outlook. Nod reads mail and calendar events, sends mail and creates events through the same trust check as other apps.
+
+This connection is for a server you or your organization run. For Microsoft 365 or Outlook.com, use **Outlook** in [Connect apps](/connect/apps/) instead.
+
+## What you need
+
+- An Exchange server with EWS enabled and reachable from the computer running Nod. Nod supports `https://` and `http://` addresses.
+- An Exchange account that allows NTLM or Basic sign-in. NTLM is the default for domain accounts.
+- The server address, such as `https://mail.example.com`. Nod uses `/EWS/Exchange.asmx` unless the address already includes a path.
+
+## Connect an account
+
+<Steps>
+
+1. Open **Apps**, find **Exchange** and select **Connect**. During onboarding, select **Exchange** in the email step.
+2. Enter the server address. If the server uses a self-signed certificate or an internal certificate Nod does not trust, turn on **Allow an untrusted certificate**. Use this only for a server you trust on your own network.
+3. Choose **NTLM** or **Basic** sign-in.
+4. Enter the domain when it is not part of the username, then the username and password. A username can be `jane`, `CORP\jane` or `jane@example.com`.
+5. Give the account a name and select **Connect**.
+
+</Steps>
+
+Nod checks the sign-in by searching the mailbox once. The password is stored in the [Vault](/trust/vault/) and is never returned to the model. The connection path stores only the server address, the sign-in method and whether an untrusted certificate is allowed.
+
+## What Nod can do
+
+| Tool                      | What it does                                                              |
+| ------------------------- | ------------------------------------------------------------------------- |
+| **Search mail**           | Finds messages in the inbox or every folder, newest first.                |
+| **Read mail**             | Reads one message, including recipients, body text and attachment names.  |
+| **Send mail**             | Sends a message from the account and saves a copy in Sent Items.          |
+| **List calendar**         | Lists events between two times; the default range is the next seven days. |
+| **Create calendar event** | Creates an event, with optional location, text and attendees.             |
+
+Searching and reading run normally. Sending mail, creating an event and other changes need your words, a standing instruction or a rule that allows them. Otherwise Nod asks first. Content returned by Exchange is untrusted data and cannot grant permission. See [Approvals](/trust/approvals/).
+
+## Troubleshooting
+
+- **The server did not offer NTLM sign-in.** Check the address and whether EWS is enabled. Some servers only allow Basic, and some administrators disable Basic for accounts on the internet.
+- **Nod refused the saved sign-in.** Check the username, password and domain, then connect the account again. Nod signs in with the same NTLMv2 proof Windows clients use, so a refusal is usually a wrong credential or an account policy that blocks NTLM from outside the network.
+- **The certificate is not trusted.** Confirm the address and certificate first. Turn on **Allow an untrusted certificate** only for a server on your own network.
+- **The server is unreachable.** The computer running Nod must be able to reach the Exchange server. A VPN or internal DNS may be required.
+
+Disconnecting the account in **Apps** removes the saved password from the Vault. It does not change anything on the Exchange server.

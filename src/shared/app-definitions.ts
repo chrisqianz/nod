@@ -177,6 +177,17 @@ export const appConnectionSchema = z.union([
     hints: hints('token'),
   }),
   z.strictObject({
+    type: z.literal('exchange'),
+    endpoint: z
+      .strictObject({
+        source: z.literal('owner'),
+        path: z.string().regex(/^\/(?:[a-zA-Z0-9._-]+\/)*[a-zA-Z0-9._-]+$/),
+      })
+      .optional(),
+    authentication: z.array(z.enum(['ntlm', 'basic'])).min(1).max(2),
+    hints: hints('address', 'domain', 'username', 'password'),
+  }),
+  z.strictObject({
     type: z.literal('cli'),
     command: appCliCommandSchema,
     source: appCliSourceSchema,
@@ -230,6 +241,16 @@ export const appContractSchema = z.union([
     type: z.literal('http'),
     request: appHttpReadSchema,
     annotations: readOnly,
+  }),
+  z.strictObject({
+    ...contractBase,
+    type: z.literal('exchange'),
+    tool: z.strictObject({
+      name: z.string().min(1).max(100),
+      description: z.string().min(1).max(2000),
+      inputSchema: z.object({ type: z.literal('object') }).catchall(z.json()),
+    }),
+    input: z.record(z.string(), z.json()),
   }),
   z.strictObject({
     ...contractBase,

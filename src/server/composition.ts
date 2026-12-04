@@ -85,12 +85,14 @@ import { createComposioProvider } from '../providers/composio/integrations.ts';
 import { createComposioProxy } from '../providers/composio/proxy.ts';
 import {
   createDiscoveredTransport,
+  localServiceAddress,
   ownerAddress,
   ownerFetch,
   publicHttps,
   safeRemoteFetch,
 } from '../providers/discovered/remote.ts';
 import { createDiscoveredOAuth } from '../providers/discovered/oauth.ts';
+import { createExchangeTransport } from '../providers/exchange/index.ts';
 import { createDiscoveredConnections } from './discovered-connections.ts';
 import { bundledApps } from './app-catalog.ts';
 import { createLocalFiles, isLocalFilesAction } from './local-files.ts';
@@ -1442,6 +1444,8 @@ async function initializeApplication(
           )
       : undefined,
     resumeConnection: resumeAfterConnection,
+    exchangeAddress: localServiceAddress,
+    exchange: (path, secret) => createExchangeTransport(path, secret),
     refresh,
   });
   let vault!: Awaited<ReturnType<typeof createVault>>;

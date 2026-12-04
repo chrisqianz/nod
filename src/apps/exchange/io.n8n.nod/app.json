@@ -1,0 +1,33 @@
+{
+  "$schema": "https://nod.n8n.io/docs/schemas/apps/v1/app.schema.json",
+  "displayName": "Exchange",
+  "icon": "./io.n8n.nod/icon.svg",
+  "categories": ["Email", "Calendar"],
+  "connection": {
+    "type": "exchange",
+    "endpoint": {
+      "source": "owner",
+      "path": "/EWS/Exchange.asmx"
+    },
+    "authentication": ["ntlm", "basic"],
+    "hints": {
+      "address": "Your Exchange server address, such as https://mail.example.com.",
+      "domain": "Your Windows domain, when the username does not include it.",
+      "username": "Your Exchange username, such as jane or jane@example.com.",
+      "password": "Your Exchange password. Nod stores it in its encrypted Vault."
+    }
+  },
+  "prompts": [
+    "Find unread mail from my team and summarize what needs a reply.",
+    "Check my calendar for tomorrow and draft an agenda for the first meeting."
+  ],
+  "requirements": [
+    "An on-premises Exchange server with Exchange Web Services (EWS) enabled.",
+    "An Exchange account that allows NTLM or Basic sign-in."
+  ],
+  "limitations": [
+    "Access follows the permissions of the Exchange account you sign in with.",
+    "The server must be reachable from the computer running Nod.",
+    "Sending mail and changing the calendar need your approval."
+  ]
+}

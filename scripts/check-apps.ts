@@ -13,6 +13,7 @@ import { runProcess } from '../src/providers/process.ts';
 import { appRequestUrl, appRequestHeaders } from '../src/server/app-requests.ts';
 import { join } from 'node:path';
 import { appSchemaDirectory, appSchemaFiles } from './app-schemas.ts';
+import { exchangeTools } from '../src/providers/exchange/client.ts';
 import { Meta } from 'typebox/schema';
 
 const schemaCheck = Compile(Meta['https://json-schema.org/draft/2020-12/schema']);
@@ -20,6 +21,7 @@ const schemaCheck = Compile(Meta['https://json-schema.org/draft/2020-12/schema']
 export async function checkAppContract(app: BundledApp) {
   if (app.kind === 'http') return checkHttpContract(app);
   if (app.kind === 'cli') return checkCliContract(app);
+  if (app.kind === 'exchange') return checkExchangeContract(app);
   const { contract } = app;
   const schema = contract.tool.inputSchema;
   assert.equal(schema.type, 'object', `${app.slug}: the read tool needs an object input schema.`);
@@ -244,6 +246,24 @@ process.stdout.write(fixture.format === 'json' ? JSON.stringify(fixture.output) 
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+function checkExchangeContract(app: Extract<BundledApp, { kind: 'exchange' }>) {
+  const { contract } = app;
+  const schema = contract.tool.inputSchema;
+  assert.equal(schema.type, 'object', `${app.slug}: the read tool needs an object input schema.`);
+  assert(
+    schemaCheck.Check(schema),
+    `${app.slug}: the tool schema is not valid JSON Schema 2020-12.`,
+  );
+  assert(
+    Compile(schema as Parameters<typeof Compile>[0]).Check(contract.input),
+    `${app.slug}: the sample input does not match the tool schema.`,
+  );
+  assert(
+    exchangeTools.some((tool) => tool.name === contract.tool.name),
+    `${app.slug}: the read tool is not offered by the Exchange connection.`,
+  );
 }
 
 if (import.meta.main) {

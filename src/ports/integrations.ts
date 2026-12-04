@@ -30,7 +30,7 @@ export type ConnectedApp = Pick<
   | 'triggersEnabled'
   | 'triggerStatus'
   | 'checkedAt'
-> & { access: Array<'api' | 'http' | 'mcp' | 'browser' | 'cli'> };
+> & { access: Array<'api' | 'http' | 'mcp' | 'browser' | 'cli' | 'exchange'> };
 export interface IntegrationFile {
   name: string;
   mimeType: string;

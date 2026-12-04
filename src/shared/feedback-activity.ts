@@ -38,7 +38,7 @@ const providers = [
   'bifrost',
   'other',
 ];
-const methods = ['managed_app', 'browser', 'http', 'mcp', 'cli'];
+const methods = ['managed_app', 'browser', 'http', 'mcp', 'cli', 'exchange'];
 const statuses = ['started', 'connected', 'failed', 'disconnected'];
 const fields: Record<string, Record<string, readonly unknown[] | number>> = {
   screen: {

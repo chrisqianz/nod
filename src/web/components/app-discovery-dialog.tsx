@@ -9,6 +9,7 @@ import { appConnectionAnalytics, takeAppConnectionAnalytics } from '../lib/analy
 import { desktopLinksAvailable, desktopRuntimeAvailable, openConnection } from '../lib/desktop';
 import {
   Button,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -19,6 +20,12 @@ import {
   Notice,
 } from './ui';
 
+type Exchange = {
+  path: string;
+  authentication: Array<'ntlm' | 'basic'>;
+  hints?: Record<string, string>;
+};
+
 type Discovery = {
   name: string;
   catalogApp?: boolean;
@@ -27,6 +34,7 @@ type Discovery = {
   service?: string;
   needsAddress?: boolean;
   localAddress?: string;
+  exchange?: Exchange;
   oauthStatus?: 'pending' | 'connected' | 'cancelled' | 'failed' | null;
   oauthError?: string;
   authorizationUrl?: string;
@@ -46,6 +54,7 @@ type Discovery = {
     testArgv?: string[];
     scope?: string;
     clientIdRequired?: boolean;
+    insecure?: boolean;
   }>;
 };
 type DiscoverySignIn = AppSignIn & { attempt?: string };
@@ -80,6 +89,8 @@ export function AppDiscoveryDialog({
   const [version, setVersion] = useState(0);
   const [clientId, setClientId] = useState('');
   const [instanceUrl, setInstanceUrl] = useState('');
+  const [exchangeAddress, setExchangeAddress] = useState('');
+  const [exchangeAuth, setExchangeAuth] = useState<'ntlm' | 'basic'>('ntlm');
   const [signIn, setSignIn] = useState<DiscoverySignIn>();
   const [unavailable, setUnavailable] = useState(false);
   const pending = useRef<DiscoverySignIn | undefined>(undefined);
@@ -99,6 +110,7 @@ export function AppDiscoveryDialog({
     report.current ??= appConnectionAnalytics('apps').complete;
   }
   const paths = discovery?.paths ?? [];
+  const exchangeInfo = discovery?.exchange;
   const oauth = paths[0]?.auth === 'oauth';
   const names = paths.find((path) => path.kind === 'cli')?.env;
   const settings = names && names.length > 1 ? names : undefined;
@@ -153,6 +165,12 @@ export function AppDiscoveryDialog({
         if (!loaded.current) {
           loaded.current = true;
           setInstanceUrl(value.localAddress ?? '');
+          setExchangeAddress(
+            value.paths[0]?.kind === 'exchange' ? (value.paths[0].endpoint ?? '') : '',
+          );
+          const savedAuth = value.paths[0]?.kind === 'exchange' ? value.paths[0].auth : undefined;
+          if (savedAuth === 'ntlm' || savedAuth === 'basic') setExchangeAuth(savedAuth);
+          else if (value.exchange) setExchangeAuth(value.exchange.authentication[0] ?? 'ntlm');
         }
         if (editing.current) return;
         const current = pending.current;
@@ -222,6 +240,46 @@ export function AppDiscoveryDialog({
           token: settings
             ? Object.fromEntries(settings.map((name) => [name, values.get(`setting:${name}`)]))
             : values.get('token'),
+        }),
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      form.reset();
+      finish();
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      for (const input of form.querySelectorAll('input[type="password"], input[data-secret-input]'))
+        if (input instanceof HTMLInputElement) input.value = '';
+      setError(errorMessage(cause));
+    } finally {
+      if (action.current === controller) action.current = null;
+      if (!controller.signal.aborted) setSaving(false);
+    }
+  }
+
+  async function exchange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (action.current || !discovery?.exchange) return;
+    beginAnalytics();
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    const domain = String(values.get('domain') ?? '').trim();
+    const controller = new AbortController();
+    action.current = controller;
+    read.current?.abort();
+    setSaving(true);
+    setError('');
+    try {
+      await api(`/api/apps/discovery/${encodeURIComponent(id)}/exchange`, {
+        method: 'POST',
+        body: JSON.stringify({
+          address: String(values.get('address') ?? '').trim(),
+          auth: values.get('auth'),
+          ...(domain ? { domain } : {}),
+          username: String(values.get('username') ?? '').trim(),
+          password: String(values.get('password') ?? ''),
+          insecure: values.get('insecure') === 'on',
+          accountName: String(values.get('accountName') ?? '').trim(),
         }),
         signal: controller.signal,
       });
@@ -463,18 +521,27 @@ export function AppDiscoveryDialog({
       >
         <div className="app-discovery-heading">
           <span className="app-discovery-logo">
-            <ServiceLogo slug={discovery?.service ?? 'mcp'} />
+            <ServiceLogo
+              slug={discovery?.service ?? 'mcp'}
+              logoUrl={
+                discovery?.catalogApp && discovery.service
+                  ? `/api/apps/catalog/${encodeURIComponent(discovery.service)}/icon`
+                  : undefined
+              }
+            />
           </span>
           <div>
             <DialogTitle ref={title} tabIndex={-1}>
               Connect {discovery?.name ?? 'app'}
             </DialogTitle>
             <DialogDescription>
-              {oauth
-                ? 'Sign in to connect your account.'
-                : paths.some((path) => path.kind === 'cli' && !path.testArgv)
-                  ? 'Save credentials. The command is not checked during setup.'
-                  : 'Nod will check access before connecting.'}
+              {discovery?.exchange
+                ? 'Sign in to your Exchange server. Nod checks access before connecting.'
+                : oauth
+                  ? 'Sign in to connect your account.'
+                  : paths.some((path) => path.kind === 'cli' && !path.testArgv)
+                    ? 'Save credentials. The command is not checked during setup.'
+                    : 'Nod will check access before connecting.'}
             </DialogDescription>
           </div>
         </div>
@@ -497,7 +564,9 @@ export function AppDiscoveryDialog({
                     ? 'MCP server'
                     : path.kind === 'http'
                       ? 'HTTP API'
-                      : 'Command-line tool'}
+                      : path.kind === 'exchange'
+                        ? 'Exchange Web Services'
+                        : 'Command-line tool'}
                 </span>
                 <strong>{path.endpoint ?? path.command}</strong>
                 {path.source && (
@@ -544,7 +613,94 @@ export function AppDiscoveryDialog({
         )}
         {!discovery && !loadError && <Loading />}
         {discovery &&
-          (discovery.needsAddress && discovery.oauthStatus !== 'pending' ? (
+          (exchangeInfo ? (
+            <form onSubmit={(event) => void exchange(event)} autoComplete="off">
+              <Field
+                label="Exchange server address"
+                hint={exchangeInfo.hints?.address ?? discovery.hints?.address}
+              >
+                <Input
+                  name="address"
+                  value={exchangeAddress}
+                  onChange={(event) => setExchangeAddress(event.target.value)}
+                  required
+                  maxLength={2048}
+                  placeholder="https://mail.example.com"
+                  autoComplete="url"
+                  spellCheck={false}
+                  disabled={saving}
+                />
+              </Field>
+              <Field label="Sign-in method">
+                <select
+                  className="input"
+                  name="auth"
+                  value={exchangeAuth}
+                  onChange={(event) =>
+                    setExchangeAuth(event.target.value === 'basic' ? 'basic' : 'ntlm')
+                  }
+                  disabled={saving}
+                >
+                  {exchangeInfo.authentication.includes('ntlm') && (
+                    <option value="ntlm">NTLM (Windows domain)</option>
+                  )}
+                  {exchangeInfo.authentication.includes('basic') && (
+                    <option value="basic">Basic</option>
+                  )}
+                </select>
+              </Field>
+              <Field label="Domain" hint={exchangeInfo.hints?.domain}>
+                <Input
+                  name="domain"
+                  maxLength={255}
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={saving}
+                />
+              </Field>
+              <Field label="Username" hint={exchangeInfo.hints?.username}>
+                <Input
+                  name="username"
+                  required
+                  maxLength={255}
+                  autoComplete="username"
+                  spellCheck={false}
+                  disabled={saving}
+                />
+              </Field>
+              <Field label="Password" hint={exchangeInfo.hints?.password}>
+                <Input
+                  name="password"
+                  type="password"
+                  required
+                  maxLength={8192}
+                  autoComplete="current-password"
+                  disabled={saving}
+                />
+              </Field>
+              <label className="app-discovery-client">
+                <Checkbox
+                  name="insecure"
+                  defaultChecked={paths[0]?.insecure === true}
+                  disabled={saving}
+                />
+                <span>Allow a self-signed certificate</span>
+              </label>
+              <Field label="Account name">
+                <Input
+                  name="accountName"
+                  required
+                  maxLength={200}
+                  autoComplete="off"
+                  placeholder="Work account"
+                  disabled={saving}
+                />
+              </Field>
+              <Button type="submit" disabled={saving}>
+                {saving ? 'Checking…' : 'Connect account'}
+              </Button>
+            </form>
+          ) : discovery.needsAddress && discovery.oauthStatus !== 'pending' ? (
             <form onSubmit={(event) => void connect(event)} autoComplete="off">
               <Field
                 label={`Your ${discovery.name} address`}

@@ -51,7 +51,9 @@
                   "const": "object"
                 }
               },
-              "required": ["type"],
+              "required": [
+                "type"
+              ],
               "additionalProperties": {
                 "$ref": "#/$defs/__schema1"
               }
@@ -64,11 +66,18 @@
                   "const": true
                 }
               },
-              "required": ["readOnlyHint"],
+              "required": [
+                "readOnlyHint"
+              ],
               "additionalProperties": false
             }
           },
-          "required": ["name", "description", "inputSchema", "annotations"],
+          "required": [
+            "name",
+            "description",
+            "inputSchema",
+            "annotations"
+          ],
           "additionalProperties": false
         },
         "input": {
@@ -81,7 +90,13 @@
           }
         }
       },
-      "required": ["$schema", "source", "output", "tool", "input"],
+      "required": [
+        "$schema",
+        "source",
+        "output",
+        "tool",
+        "input"
+      ],
       "additionalProperties": false
     },
     {
@@ -127,7 +142,10 @@
                   "pattern": "^(?!\\/\\/|[a-zA-Z][a-zA-Z0-9+.-]*:)[^\\\\#]+$"
                 }
               },
-              "required": ["method", "path"],
+              "required": [
+                "method",
+                "path"
+              ],
               "additionalProperties": false
             },
             {
@@ -147,7 +165,11 @@
                   "$ref": "#/$defs/__schema3"
                 }
               },
-              "required": ["method", "path", "body"],
+              "required": [
+                "method",
+                "path",
+                "body"
+              ],
               "additionalProperties": false
             }
           ]
@@ -160,11 +182,103 @@
               "const": true
             }
           },
-          "required": ["readOnlyHint"],
+          "required": [
+            "readOnlyHint"
+          ],
           "additionalProperties": false
         }
       },
-      "required": ["$schema", "source", "output", "type", "request", "annotations"],
+      "required": [
+        "$schema",
+        "source",
+        "output",
+        "type",
+        "request",
+        "annotations"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "$schema": {
+          "type": "string",
+          "const": "https://nod.n8n.io/docs/schemas/apps/v1/contract.schema.json"
+        },
+        "source": {
+          "allOf": [
+            {
+              "type": "string",
+              "format": "uri"
+            },
+            {
+              "type": "string",
+              "maxLength": 2048,
+              "pattern": "^[hH][tT][tT][pP][sS]:\\/\\/"
+            }
+          ]
+        },
+        "output": {
+          "$ref": "#/$defs/__schema0"
+        },
+        "type": {
+          "type": "string",
+          "const": "exchange"
+        },
+        "tool": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "object"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "additionalProperties": {
+                "$ref": "#/$defs/__schema4"
+              }
+            }
+          },
+          "required": [
+            "name",
+            "description",
+            "inputSchema"
+          ],
+          "additionalProperties": false
+        },
+        "input": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema5"
+          }
+        }
+      },
+      "required": [
+        "$schema",
+        "source",
+        "output",
+        "type",
+        "tool",
+        "input"
+      ],
       "additionalProperties": false
     },
     {
@@ -224,11 +338,20 @@
               "const": true
             }
           },
-          "required": ["readOnlyHint"],
+          "required": [
+            "readOnlyHint"
+          ],
           "additionalProperties": false
         }
       },
-      "required": ["$schema", "source", "output", "type", "argv", "annotations"],
+      "required": [
+        "$schema",
+        "source",
+        "output",
+        "type",
+        "argv",
+        "annotations"
+      ],
       "additionalProperties": false
     },
     {
@@ -288,11 +411,21 @@
               "const": true
             }
           },
-          "required": ["readOnlyHint"],
+          "required": [
+            "readOnlyHint"
+          ],
           "additionalProperties": false
         }
       },
-      "required": ["$schema", "source", "output", "type", "argv", "format", "annotations"],
+      "required": [
+        "$schema",
+        "source",
+        "output",
+        "type",
+        "argv",
+        "format",
+        "annotations"
+      ],
       "additionalProperties": false
     }
   ],
@@ -417,6 +550,68 @@
           },
           "additionalProperties": {
             "$ref": "#/$defs/__schema3"
+          }
+        }
+      ]
+    },
+    "__schema4": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema4"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema4"
+          }
+        }
+      ]
+    },
+    "__schema5": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema5"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema5"
           }
         }
       ]

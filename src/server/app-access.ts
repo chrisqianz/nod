@@ -66,6 +66,24 @@ export const appAccessSchema = z.discriminatedUnion('kind', [
         (path.auth === 'oauth' || (!path.oauth && !path.scope && !path.clientIdRequired)) &&
         (!path.apiKeyHeader || path.auth === 'x-api-key'),
     ),
+  z
+    .object({
+      kind: z.literal('exchange'),
+      endpoint: z.url().max(2048),
+      auth: z.enum(['ntlm', 'basic']).default('ntlm'),
+      insecure: z.boolean().optional(),
+    })
+    .refine((path) => {
+      const url = URL.parse(path.endpoint);
+      return Boolean(
+        url &&
+        ['http:', 'https:'].includes(url.protocol) &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash,
+      );
+    }),
   z.object({
     kind: z.literal('mcp'),
     endpoint: z.url().max(2048),

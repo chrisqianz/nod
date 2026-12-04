@@ -109,6 +109,9 @@ importers:
       '@whiskeysockets/baileys':
         specifier: 7.0.0
         version: 7.0.0(patch_hash=cb1839e7bac5c2ef2628bf4047f4cdb60196ea8c58b66eaf9b30f1adaccf0b50)(sharp@0.35.5(@types/node@24.19.2))
+      '@xmldom/xmldom':
+        specifier: 0.9.12
+        version: 0.9.12
       agent-browser:
         specifier: 0.43.0
         version: 0.43.0
@@ -6764,8 +6767,7 @@ snapshots:
 
   '@xmldom/xmldom@0.8.15': {}
 
-  '@xmldom/xmldom@0.9.12':
-    optional: true
+  '@xmldom/xmldom@0.9.12': {}
 
   abstract-logging@2.0.1: {}
 

@@ -9,7 +9,7 @@ export const onboardingSteps = [
   'privacy',
   'join',
 ] as const;
-export const onboardingEmailProviders = ['gmail', 'outlook'] as const;
+export const onboardingEmailProviders = ['gmail', 'outlook', 'exchange'] as const;
 export const onboardingCalendarProviders = ['googlecalendar', 'outlook'] as const;
 export const onboardingVersion = 5;
 export type OnboardingStep = (typeof onboardingSteps)[number];

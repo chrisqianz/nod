@@ -109,9 +109,10 @@ function error(message: string, statusCode = 400) {
 }
 
 function headers(
-  path: Extract<AccessPath, { kind: 'http' | 'mcp' }>,
+  path: Extract<AccessPath, { kind: 'http' | 'mcp' | 'exchange' }>,
   token: string,
 ): Record<string, string> {
+  if (path.kind === 'exchange') return {};
   return appRequestHeaders(path, token);
 }
 
@@ -213,6 +214,11 @@ export async function createDiscoveredConnections(
     ) => Promise<ConnectedCliResult>;
     resumeConnection?: (turnId: string, service: string) => Promise<boolean>;
     local?: (origin: string) => { transport: DiscoveredTransport; oauth: DiscoveredOAuth };
+    exchange?: (
+      path: Extract<AccessPath, { kind: 'exchange' }>,
+      secret: string,
+    ) => DiscoveredTransport;
+    exchangeAddress?: (value: string) => Promise<string>;
     refresh?: () => void;
   },
 ) {
@@ -386,7 +392,11 @@ export async function createDiscoveredConnections(
     }
     if (
       parsed.paths.some(
-        (path) => path.kind !== 'cli' && path.clientIdRequired && path.auth !== 'oauth',
+        (path) =>
+          path.kind !== 'cli' &&
+          'clientIdRequired' in path &&
+          path.clientIdRequired &&
+          path.auth !== 'oauth',
       )
     )
       throw error('A client ID needs an OAuth access path.');
@@ -419,14 +429,18 @@ export async function createDiscoveredConnections(
         continue;
       }
       const local =
+        path.kind !== 'exchange' &&
         localOrigin !== undefined &&
         options.local !== undefined &&
         new URL(path.endpoint).origin === localOrigin;
       const checked = {
         ...path,
-        endpoint: local
-          ? await options.local!(localOrigin!).transport.validateEndpoint(path.endpoint)
-          : await options.transport.validateEndpoint(path.endpoint),
+        endpoint:
+          path.kind === 'exchange'
+            ? await (options.exchangeAddress ?? options.transport.validateEndpoint)(path.endpoint)
+            : local
+              ? await options.local!(localOrigin!).transport.validateEndpoint(path.endpoint)
+              : await options.transport.validateEndpoint(path.endpoint),
         id: pathId,
         ...(local ? { local: true } : {}),
       };
@@ -457,7 +471,15 @@ export async function createDiscoveredConnections(
     return { name, url: `/apps?connect=${id}` };
   }
   const locals = new Map<string, { transport: DiscoveredTransport; oauth: DiscoveredOAuth }>();
-  function via(path: AccessPath) {
+  function via(path: AccessPath, secret?: string) {
+    if (path.kind === 'exchange') {
+      if (!options.exchange) throw error('Exchange connections are unavailable.', 503);
+      if (secret === undefined)
+        throw Object.assign(error('Connect this Exchange account again.', 409), {
+          reason: 'authentication',
+        });
+      return { transport: options.exchange(path, secret), oauth: options.oauth };
+    }
     if (path.kind === 'cli' || !path.local)
       return { transport: options.transport, oauth: options.oauth };
     if (!options.local) throw error('Connections to local addresses are unavailable.', 503);
@@ -620,6 +642,86 @@ export async function createDiscoveredConnections(
         `${unreachable} ${parsed.token ? String(redact(detail, parsed.token)) : detail}`,
         502,
       );
+    }
+  }
+  async function exchangeConnection(id: string, input: unknown) {
+    const parsed = z
+      .object({
+        address: z.string().trim().min(3).max(2048),
+        auth: z.enum(['ntlm', 'basic']).default('ntlm'),
+        domain: z.string().trim().max(255).optional(),
+        username: z.string().trim().min(1).max(255),
+        password: z.string().min(1).max(8192),
+        insecure: z.boolean().optional(),
+        accountName: z.string().trim().min(1).max(200),
+      })
+      .strict()
+      .parse(input);
+    const pending = await proposal(id);
+    const server = apps.get(pending.service);
+    if (server?.kind !== 'exchange')
+      throw error('This connection does not use an Exchange server.');
+    if (pending.oauth_status === 'connected') throw error('This app is already connected.', 409);
+    if (pending.paths.some((path) => path.kind !== 'exchange'))
+      throw error('This connection does not use an Exchange server.');
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(parsed.address) && !/^https?:\/\//i.test(parsed.address))
+      throw error(`Enter an http or https address for ${server.name}.`);
+    const schemeless = !/^https?:\/\//i.test(parsed.address);
+    const url = URL.parse(schemeless ? `https://${parsed.address}` : parsed.address);
+    if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+      throw error(`Enter your ${server.name} address, such as https://mail.example.com.`);
+    if (url.search || url.hash) throw error(`Enter your ${server.name} address without ? or #.`);
+    const typedPath = url.pathname.replace(/\/+$/, '');
+    const servicePath =
+      typedPath.endsWith(server.instancePath) || /\.asmx$/i.test(typedPath)
+        ? typedPath
+        : `${typedPath}${server.instancePath}`;
+    const endpoint = await (options.exchangeAddress ?? options.transport.validateEndpoint)(
+      `${url.origin}${servicePath}`,
+    ).catch((cause: unknown) => {
+      throw error(
+        `Nod could not use ${url.host}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    });
+    const path = {
+      kind: 'exchange' as const,
+      endpoint,
+      auth: parsed.auth,
+      ...(parsed.insecure ? { insecure: true } : {}),
+      id: pending.id,
+    };
+    const secret = JSON.stringify({
+      username: parsed.username,
+      password: parsed.password,
+      ...(parsed.domain ? { domain: parsed.domain } : {}),
+    });
+    if (!options.exchange) throw error('Exchange connections are unavailable.', 503);
+    track(pending, 'started');
+    try {
+      const { tools } = await options.exchange(path, secret).listTools(endpoint, {});
+      if (!tools.length) throw new Error('The server listed no tools.');
+    } catch (cause) {
+      track(pending, 'failed', 'verification_failed', { step: 'read_test', error: cause, path });
+      const reason =
+        cause instanceof Error && cause.message ? cause.message : 'The server did not answer.';
+      const safe = [secret, parsed.password].reduce(
+        (text, value) => String(redact(text, value)),
+        reason,
+      );
+      throw error(`The connection could not be verified: ${safe}`, 409);
+    }
+    const updated = await pool.query(
+      `UPDATE discovered_connection_proposals SET paths=$3,account_name=$4
+       WHERE id=$1 AND owner_id=$2 AND expires_at>now()`,
+      [id, owner, JSON.stringify([path]), parsed.accountName],
+    );
+    if (!updated.rowCount) throw error('This connection request expired.', 409);
+    const saved = await proposal(id);
+    try {
+      return await save(saved, parsed.accountName, secret);
+    } catch (cause) {
+      track(saved, 'failed', 'unknown', { step: 'save', error: cause });
+      throw cause;
     }
   }
   function official(service: string, connectionId?: string) {
@@ -821,8 +923,8 @@ export async function createDiscoveredConnections(
     track(pending, 'started');
     for (const path of pending.paths) {
       try {
-        if (path.kind === 'mcp') {
-          const { tools } = await via(path).transport.listTools(
+        if (path.kind === 'mcp' || path.kind === 'exchange') {
+          const { tools } = await via(path, token).transport.listTools(
             path.endpoint,
             headers(path, token),
           );
@@ -1124,7 +1226,8 @@ export async function createDiscoveredConnections(
       step = path.kind === 'http' ? 'read_test' : 'list_tools';
       if (path.kind === 'http') await verifyHttp(path, token);
       else if (
-        !(await via(path).transport.listTools(path.endpoint, headers(path, token))).tools.length
+        !(await via(path, token).transport.listTools(path.endpoint, headers(path, token))).tools
+          .length
       )
         throw new Error('The server listed no tools.');
       failureReason = 'unknown';
@@ -1168,7 +1271,7 @@ export async function createDiscoveredConnections(
   >();
   async function catalog(
     row: AccountRow,
-    path: Extract<AccessPath, { kind: 'mcp' }>,
+    path: Extract<AccessPath, { kind: 'mcp' | 'exchange' }>,
     signal?: AbortSignal,
     allowStale = false,
   ): Promise<DiscoveredCatalog> {
@@ -1183,7 +1286,7 @@ export async function createDiscoveredConnections(
       const token = await tokenFor(row, path, signal);
       await assertBinding(row);
       signal?.throwIfAborted();
-      const { tools, instructions } = await via(path)
+      const { tools, instructions } = await via(path, token)
         .transport.listTools(path.endpoint, headers(path, token), signal)
         .catch((cause: unknown) => {
           signal?.throwIfAborted();
@@ -1400,7 +1503,7 @@ export async function createDiscoveredConnections(
             kind: path.kind,
             endpoint: path.endpoint,
             auth: path.auth,
-            ...(path.testPath ? { testPath: path.testPath } : {}),
+            ...('testPath' in path && path.testPath ? { testPath: path.testPath } : {}),
             ...(path.kind === 'http'
               ? {
                   apiKeyHeader: path.apiKeyHeader,
@@ -1409,8 +1512,11 @@ export async function createDiscoveredConnections(
                   oauth: path.oauth,
                 }
               : {}),
-            ...(path.scope ? { scope: path.scope } : {}),
-            ...(path.clientIdRequired ? { clientIdRequired: path.clientIdRequired } : {}),
+            ...(path.kind === 'exchange' && path.insecure ? { insecure: true } : {}),
+            ...('scope' in path && path.scope ? { scope: path.scope } : {}),
+            ...('clientIdRequired' in path && path.clientIdRequired
+              ? { clientIdRequired: path.clientIdRequired }
+              : {}),
           };
         }),
       },
@@ -1441,7 +1547,7 @@ export async function createDiscoveredConnections(
       rows.map(async (row) => {
         const paths = await Promise.all(
           row.paths.map(async (path) => {
-            if (path.kind !== 'mcp')
+            if (path.kind !== 'mcp' && path.kind !== 'exchange')
               return {
                 id: path.id,
                 kind: path.kind,
@@ -1515,7 +1621,7 @@ export async function createDiscoveredConnections(
     const loaded = await Promise.all(
       rows.flatMap((row) =>
         row.paths.flatMap((path) =>
-          path.kind === 'mcp'
+          path.kind === 'mcp' || path.kind === 'exchange'
             ? [
                 catalog(row, path, AbortSignal.timeout(20_000), true).then(
                   ({ tools, instructions }): ConnectedMcpServer => ({
@@ -1575,8 +1681,8 @@ export async function createDiscoveredConnections(
       const timeoutSeconds = z.number().int().min(1).optional().parse(args.timeoutSeconds);
       return { row, call: { kind: 'cli' as const, path, argv, timeoutSeconds } };
     }
-    if (action !== 'CONNECTED_MCP_CALL' || path.kind !== 'mcp')
-      throw error('Choose an MCP access path.');
+    if (action !== 'CONNECTED_MCP_CALL' || (path.kind !== 'mcp' && path.kind !== 'exchange'))
+      throw error('Choose an MCP or Exchange access path.');
     const tool = z.string().min(1).max(150).parse(args.tool);
     const input = z.record(z.string(), z.unknown()).parse(args.input ?? {});
     return { row, call: { kind: 'mcp' as const, path, tool, input } };
@@ -1700,7 +1806,7 @@ export async function createDiscoveredConnections(
               signal,
             );
           } else
-            result = await via(call.path).transport.callTool(
+            result = await via(call.path, token).transport.callTool(
               call.path.endpoint,
               headers(call.path, token),
               call.tool,
@@ -1845,33 +1951,46 @@ export async function createDiscoveredConnections(
         typeof saved?.url === 'string' && (saved.attempt === undefined || attempt)
           ? saved.url
           : undefined;
-      const address = apps.get(row.service)?.instancePath && !row.paths.length;
+      const app = apps.get(row.service);
+      const exchange =
+        app?.kind === 'exchange'
+          ? {
+              path: app.instancePath,
+              authentication: app.authentication,
+              hints: app.hints,
+            }
+          : undefined;
+      const address = Boolean(app?.instancePath && !row.paths.length && !exchange);
       const localAddress = address ? await nearby(row.service) : undefined;
       const catalogApp = Boolean(
-        apps.get(row.service) &&
+        app &&
         (address ||
-          row.paths.every((path) => {
-            const app = apps.get(row.service)!;
-            if (app.instancePath) return path.kind === 'mcp';
-            const { id: _id, local: _local, ...saved } = path;
-            return isDeepStrictEqual(saved, appAccessPath(app));
-          })),
+          (app.kind === 'exchange'
+            ? row.paths.every((path) => path.kind === 'exchange')
+            : row.paths.every((path) => {
+                if (app.instancePath) return path.kind === 'mcp';
+                const { id: _id, local: _local, ...saved } = path;
+                return isDeepStrictEqual(saved, appAccessPath(app));
+              }))),
       );
       return reply.header('Cache-Control', 'no-store').send({
         service: row.service,
         name: row.display_name ?? row.name,
         catalogApp,
-        hints: catalogApp ? apps.get(row.service)?.hints : undefined,
+        hints: catalogApp ? app?.hints : undefined,
         credentialLabels:
           apps.get(row.service)?.kind === 'cli'
             ? (apps.get(row.service) as Extract<BundledApp, { kind: 'cli' }>).environment
             : undefined,
         ...(address ? { needsAddress: true, localAddress } : {}),
+        ...(exchange ? { exchange } : {}),
         oauthStatus: row.oauth_status === 'completing' ? 'pending' : row.oauth_status,
         oauthError: row.oauth_error ?? undefined,
         authorizationUrl,
         attempt,
-        callbackUrl: row.paths.some((path) => path.kind !== 'cli' && path.clientIdRequired)
+        callbackUrl: row.paths.some(
+          (path) => path.kind !== 'cli' && 'clientIdRequired' in path && path.clientIdRequired,
+        )
           ? callbackUrl()
           : undefined,
         setupUrl: row.setup_url,
@@ -1890,7 +2009,7 @@ export async function createDiscoveredConnections(
                 kind: path.kind,
                 endpoint: path.endpoint,
                 auth: path.auth,
-                ...(path.testPath ? { testPath: path.testPath } : {}),
+                ...('testPath' in path && path.testPath ? { testPath: path.testPath } : {}),
                 ...(path.kind === 'http'
                   ? {
                       apiKeyHeader: path.apiKeyHeader,
@@ -1898,8 +2017,11 @@ export async function createDiscoveredConnections(
                       testBody: path.testBody,
                     }
                   : {}),
-                ...(path.scope ? { scope: path.scope } : {}),
-                ...(path.clientIdRequired ? { clientIdRequired: path.clientIdRequired } : {}),
+                ...(path.kind === 'exchange' && path.insecure ? { insecure: true } : {}),
+                ...('scope' in path && path.scope ? { scope: path.scope } : {}),
+                ...('clientIdRequired' in path && path.clientIdRequired
+                  ? { clientIdRequired: path.clientIdRequired }
+                  : {}),
               },
         ),
       });
@@ -1910,6 +2032,13 @@ export async function createDiscoveredConnections(
         reply
           .header('Cache-Control', 'no-store')
           .send(await instance(request.params.id, request.body)),
+    );
+    app.post<{ Params: { id: string } }>(
+      '/api/apps/discovery/:id/exchange',
+      async (request, reply) =>
+        reply
+          .header('Cache-Control', 'no-store')
+          .send(await exchangeConnection(request.params.id, request.body)),
     );
     app.post<{ Params: { id: string } }>(
       '/api/apps/discovery/:id/authorize',

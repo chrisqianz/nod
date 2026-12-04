@@ -376,6 +376,37 @@ export async function publicHttps(value: string) {
   return checked;
 }
 
+export async function localServiceAddress(value: string) {
+  const url = URL.parse(value);
+  if (
+    !url ||
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  )
+    throw new Error('Use an http or https server address without a query or fragment.');
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  const addresses = isIP(host)
+    ? [{ address: host, family: isIP(host) }]
+    : await lookup(host, { all: true, order: 'ipv4first' });
+  if (!addresses.length) throw new Error('The server address could not be resolved.');
+  for (const { address } of addresses) {
+    const normalized = address.replace(/^::ffff:/i, '');
+    if (
+      /^169\.254\./.test(normalized) ||
+      /^fe[89ab][0-9a-f]:/i.test(address) ||
+      /^fec0:/i.test(address) ||
+      /^ff/i.test(address) ||
+      normalized === '0.0.0.0' ||
+      normalized === '::'
+    )
+      throw new Error('Use the server’s network address, not a link-local or device address.');
+  }
+  return url.href;
+}
+
 export function ownerAddress(
   origin: string,
   elsewhere?: (value: string) => Promise<{ url: URL; address: string }>,

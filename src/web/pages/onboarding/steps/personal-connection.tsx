@@ -8,12 +8,13 @@ import {
 import { ConnectRow, SignInActions, signInIssue } from '../../../components/connect-row';
 import { ServiceLogo } from '../../../components/service-logo';
 import { AppAccountManager } from '../../../components/app-account-manager';
+import { AppDiscoveryDialog } from '../../../components/app-discovery-dialog';
 import { Rise } from '../../../components/motion';
 import { Button } from '../../../components/ui';
 import { usePageData } from '../../../hooks/use-page-data';
 import { useAppSignIn } from '../../../hooks/use-app-sign-in';
 import { api, errorMessage } from '../../../lib/api';
-import { analyticsForCurrentSession } from '../../../lib/analytics';
+import { analyticsForCurrentSession, appConnectionAnalytics } from '../../../lib/analytics';
 import { connectionGroups, connectionIssue, removeConnection } from '../../../lib/secondary-pages';
 import type { StepProps } from '..';
 import { Bubble, Footer, Messages, useReveal } from '../motion';
@@ -26,6 +27,7 @@ const providerNames: Record<PersonalProvider, string> = {
   gmail: 'Gmail',
   outlook: 'Outlook',
   googlecalendar: 'Google Calendar',
+  exchange: 'Exchange',
 };
 
 function ownedAccount(connection: Connection) {
@@ -63,6 +65,8 @@ export function PersonalConnection({
   const [reloading, setReloading] = useState(false);
   const [recovering, setRecovering] = useState<string>();
   const [manageService, setManageService] = useState<PersonalProvider>();
+  const [exchangeId, setExchangeId] = useState<string>();
+  const [exchangeOpening, setExchangeOpening] = useState(false);
   const signIn = useAppSignIn({
     entry: 'onboarding',
     name: (service) => providerNames[service as PersonalProvider] ?? service,
@@ -101,9 +105,7 @@ export function PersonalConnection({
     ? ''
     : !configuration.data || !apps.data
       ? 'Couldn’t check your app connections.'
-      : !configuration.data.integrationsReady
-        ? `${kind === 'email' ? 'Email' : 'Calendar'} connections aren’t available right now.`
-        : '';
+      : '';
   const canConnect = (slug: PersonalProvider) => {
     const entry = providers.find((item) => item.slug === slug)!;
     return (
@@ -111,6 +113,7 @@ export function PersonalConnection({
       !recovering &&
       !loading &&
       !unavailable &&
+      (slug === 'exchange' || Boolean(configuration.data?.integrationsReady)) &&
       Boolean(entry.service && entry.service.status !== 'not_configured')
     );
   };
@@ -140,11 +143,44 @@ export function PersonalConnection({
     onNext();
   }, [arrived, completed, confirmed, ready, pending, apps.refreshing, apps.error, onNext]);
 
+  async function openExchange(connectionId?: string) {
+    if (request.current || exchangeOpening) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setExchangeOpening(true);
+    signIn.setService('exchange');
+    setError('');
+    try {
+      const response = await api<{ url: string }>('/api/apps/exchange/connect', {
+        method: 'POST',
+        body: JSON.stringify({
+          returnTo: 'onboarding',
+          ...(connectionId ? { connectionId } : {}),
+        }),
+        signal: controller.signal,
+      });
+      const id = new URL(response.url, window.location.origin).searchParams.get('connect');
+      if (!id) throw new Error('Nod could not open the Exchange setup.');
+      appConnectionAnalytics('onboarding').transfer(id);
+      if (active.current) setExchangeId(id);
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      setError(errorMessage(cause));
+    } finally {
+      if (request.current === controller) request.current = null;
+      if (active.current) setExchangeOpening(false);
+    }
+  }
+
   function connect(
     slug: PersonalProvider,
     target?: Pick<PersonalTarget, 'connectionId' | 'managed'>,
   ) {
     if (request.current || !canConnect(slug)) return;
+    if (slug === 'exchange') {
+      void openExchange(target?.connectionId);
+      return;
+    }
     void signIn.connect({
       service: slug,
       ...(target ?? {
@@ -264,14 +300,20 @@ export function PersonalConnection({
                     <Button
                       variant="secondary"
                       size="sm"
-                      aria-label={`${reconnect ? 'Reconnect' : 'Connect'} ${name}${reconnect ? '' : ' via Composio'}`}
-                      disabled={!canConnect(slug) || Boolean(pending)}
+                      aria-label={`${reconnect ? 'Reconnect' : 'Connect'} ${name}${reconnect || slug === 'exchange' ? '' : ' via Composio'}`}
+                      disabled={
+                        !canConnect(slug) ||
+                        Boolean(pending) ||
+                        (slug === 'exchange' && exchangeOpening)
+                      }
                       onClick={() => connect(slug)}
                     >
                       {error && provider === slug ? (
                         'Try again'
                       ) : reconnect ? (
                         'Reconnect'
+                      ) : slug === 'exchange' ? (
+                        action
                       ) : (
                         <>
                           <ComposioMark />
@@ -351,6 +393,17 @@ export function PersonalConnection({
         onDisconnect={disconnect}
         onRestoreFocus={restoreFocus}
       />
+      {exchangeId && (
+        <AppDiscoveryDialog
+          id={exchangeId}
+          onClose={() => setExchangeId(undefined)}
+          onConnected={() => {
+            setExchangeId(undefined);
+            setCompleted({ service: 'exchange' });
+            void refreshApps();
+          }}
+        />
+      )}
     </section>
   );
 }
