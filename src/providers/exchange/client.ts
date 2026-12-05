@@ -237,10 +237,11 @@ export class ExchangeClient {
     this.debug('soap', { body: soap });
     const body = Buffer.from(soap, 'utf8');
     const socketOptions = { keepAlive: true, maxSockets: 1, maxFreeSockets: 1 };
-    const agent =
+    const makeAgent = () =>
       new URL(this.endpoint).protocol === 'https:'
         ? new HttpsAgent({ ...socketOptions, rejectUnauthorized: !this.options.insecure })
         : new Agent(socketOptions);
+    const agent = makeAgent();
     this.debug('start', this.identity());
     try {
       const timed = AbortSignal.any([signal, AbortSignal.timeout(requestTimeoutMs)]);
@@ -270,14 +271,38 @@ export class ExchangeClient {
         return response.text;
       }
       const type1 = createType1Message(this.credentials.domain);
+      const type1Header = `NTLM ${type1.toString('base64')}`;
       let response = await send(
         this.endpoint,
         body,
         agent,
         Boolean(this.options.insecure),
         timed,
-        `NTLM ${type1.toString('base64')}`,
+        type1Header,
       );
+      let challenge =
+        response.status === 401
+          ? authentication(response.headers['www-authenticate'], 'NTLM')
+          : undefined;
+      for (let attempt = 2; response.status === 401 && !challenge && attempt <= 3; attempt++) {
+        this.debug('ntlm retry', {
+          attempt,
+          wwwAuthenticate: challengeSummary(response.headers['www-authenticate']),
+        });
+        await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+        response = await send(
+          this.endpoint,
+          body,
+          makeAgent(),
+          Boolean(this.options.insecure),
+          timed,
+          type1Header,
+        );
+        challenge =
+          response.status === 401
+            ? authentication(response.headers['www-authenticate'], 'NTLM')
+            : undefined;
+      }
       if (response.status !== 401) {
         if ((response.status < 200 || response.status >= 300) && !soapEnvelope(response.text)) {
           this.debug('http rejected', {
@@ -288,7 +313,6 @@ export class ExchangeClient {
         }
         return response.text;
       }
-      const challenge = authentication(response.headers['www-authenticate'], 'NTLM');
       if (!challenge) {
         this.debug('ntlm not offered', {
           status: 401,
@@ -457,7 +481,9 @@ export function calendarBody(input: Record<string, unknown>) {
   const start = date(input.start, new Date());
   const end = date(input.end, new Date(start.getTime() + 7 * 24 * 60 * 60 * 1000));
   const limit = Math.min(Math.max(Number(input.limit) || 50, 1), 100);
-  return `<m:FindItem Traversal="Shallow"><m:ItemShape><t:BaseShape>Default</t:BaseShape><t:BodyType>Text</t:BodyType></m:ItemShape><t:CalendarView MaxEntriesReturned="${limit}" StartDate="${start.toISOString()}" EndDate="${end.toISOString()}"/><m:ParentFolderIds><t:DistinguishedFolderId Id="calendar"/></m:ParentFolderIds></m:FindItem>`;
+  const additional =
+    '<t:AdditionalProperties><t:FieldURI FieldURI="item:ItemClass"/><t:FieldURI FieldURI="calendar:IsMeeting"/></t:AdditionalProperties>';
+  return `<m:FindItem Traversal="Shallow"><m:ItemShape><t:BaseShape>Default</t:BaseShape><t:BodyType>Text</t:BodyType>${additional}</m:ItemShape><t:CalendarView MaxEntriesReturned="${limit}" StartDate="${start.toISOString()}" EndDate="${end.toISOString()}"/><m:ParentFolderIds><t:DistinguishedFolderId Id="calendar"/></m:ParentFolderIds></m:FindItem>`;
 }
 
 export function createEventBody(input: Record<string, unknown>) {
@@ -468,7 +494,41 @@ export function createEventBody(input: Record<string, unknown>) {
   const location = typeof input.location === 'string' ? input.location : '';
   const body = typeof input.body === 'string' ? input.body : '';
   const attendees = recipients(input.attendees);
-  return `<m:CreateItem SendMeetingInvitations="SendToNone"><m:Items><t:CalendarItem><t:Subject>${escapeXml(subject)}</t:Subject><t:Body BodyType="Text">${escapeXml(body)}</t:Body><t:Start>${start.toISOString()}</t:Start><t:End>${end.toISOString()}</t:End>${location ? `<t:Location>${escapeXml(location)}</t:Location>` : ''}${attendees ? `<t:RequiredAttendees>${attendees}</t:RequiredAttendees>` : ''}</t:CalendarItem></m:Items></m:CreateItem>`;
+  const optional = recipients(input.optionalAttendees);
+  const meeting = Boolean(attendees || optional);
+  const invitations = meeting ? 'SendToAllAndSaveCopy' : 'SendToNone';
+  return `<m:CreateItem SendMeetingInvitations="${invitations}"><m:Items><t:CalendarItem><t:Subject>${escapeXml(subject)}</t:Subject><t:Body BodyType="Text">${escapeXml(body)}</t:Body><t:Start>${start.toISOString()}</t:Start><t:End>${end.toISOString()}</t:End>${location ? `<t:Location>${escapeXml(location)}</t:Location>` : ''}${attendees ? `<t:RequiredAttendees>${attendees}</t:RequiredAttendees>` : ''}${optional ? `<t:OptionalAttendees>${optional}</t:OptionalAttendees>` : ''}</t:CalendarItem></m:Items></m:CreateItem>`;
+}
+
+const responseObjects: Record<string, string> = {
+  accept: 'AcceptItem',
+  tentative: 'TentativelyAcceptItem',
+  decline: 'DeclineItem',
+};
+
+export function respondEventBody(input: Record<string, unknown>) {
+  const id = typeof input.id === 'string' ? input.id.trim() : '';
+  if (!id) throw new Error('Choose the meeting invitation to answer.');
+  const object = responseObjects[typeof input.response === 'string' ? input.response : ''];
+  if (!object) throw new Error('Choose accept, tentative, or decline.');
+  const comment = typeof input.comment === 'string' ? input.comment : '';
+  const start = typeof input.proposedStart === 'string' ? new Date(input.proposedStart) : undefined;
+  const proposedStart = start && !Number.isNaN(start.getTime()) ? start : undefined;
+  const end = typeof input.proposedEnd === 'string' ? new Date(input.proposedEnd) : undefined;
+  const proposedEnd =
+    end && !Number.isNaN(end.getTime())
+      ? end
+      : proposedStart
+        ? new Date(proposedStart.getTime() + 60 * 60 * 1000)
+        : undefined;
+  return `<m:CreateItem MessageDisposition="SendOnlyToAll"><m:Items><t:${object}><t:ReferenceItemId Id="${escapeXml(id)}"/>${comment ? `<t:Body BodyType="Text">${escapeXml(comment)}</t:Body>` : ''}${proposedStart ? `<t:ProposedStart>${proposedStart.toISOString()}</t:ProposedStart>` : ''}${proposedEnd ? `<t:ProposedEnd>${proposedEnd.toISOString()}</t:ProposedEnd>` : ''}</t:${object}></m:Items></m:CreateItem>`;
+}
+
+export function deleteEventBody(input: Record<string, unknown>) {
+  const id = typeof input.id === 'string' ? input.id.trim() : '';
+  if (!id) throw new Error('Choose the calendar event to remove.');
+  const cancellations = input.cancel === true ? 'SendToAllAndSaveCopy' : 'SendToNone';
+  return `<m:DeleteItem DeleteType="MoveToDeletedItems" SendMeetingCancellations="${cancellations}"><m:ItemIds><t:ItemId Id="${escapeXml(id)}"/></m:ItemIds></m:DeleteItem>`;
 }
 
 export function parseMailList(envelopeNode: Element) {
@@ -510,6 +570,14 @@ export function parseCalendar(envelopeNode: Element) {
     .filter((element) => attribute(element, 'ResponseClass') === undefined)
     .map((item) => {
       const organizer = mailbox(first(item, 'Organizer'));
+      const itemClass = childText(item, 'ItemClass');
+      const meetingType = itemClass.startsWith('IPM.Schedule.Meeting.')
+        ? itemClass.slice('IPM.Schedule.Meeting.'.length).toLowerCase()
+        : itemClass === 'IPM.Appointment'
+          ? 'appointment'
+          : itemClass.toLowerCase() || undefined;
+      const answered = childText(item, 'MeetingResponseType').toLowerCase();
+      const isAnswered = answered && !['null', 'unknown', 'none'].includes(answered);
       return {
         id: attribute(first(item, 'ItemId') ?? item, 'Id'),
         subject: childText(item, 'Subject'),
@@ -519,6 +587,10 @@ export function parseCalendar(envelopeNode: Element) {
         allDay: childText(item, 'IsAllDayEvent') === 'true',
         organizer: organizer?.address,
         attendees: mailboxList(item, 'RequiredAttendees'),
+        kind: meetingType,
+        isMeeting: childText(item, 'IsMeeting') === 'true',
+        answered: isAnswered ? answered : undefined,
+        responseState: childText(item, 'ResponseState').toLowerCase() || undefined,
       };
     });
 }
@@ -591,7 +663,7 @@ export const exchangeTools: DiscoveredTool[] = [
   {
     name: 'create_calendar_event',
     description:
-      'Create an Exchange calendar event. Times are ISO 8601 strings. Attendees receive an invitation when they are listed.',
+      'Create an Exchange calendar event. Times are ISO 8601 strings. When attendees are listed the event is created as a meeting and invitations are sent; confirm the guest list with the owner first.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -601,8 +673,40 @@ export const exchangeTools: DiscoveredTool[] = [
         location: { type: 'string' },
         body: { type: 'string' },
         attendees: { type: 'array', items: { type: 'string' } },
+        optionalAttendees: { type: 'array', items: { type: 'string' } },
       },
       required: ['subject', 'start', 'end'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'respond_calendar_event',
+    description:
+      'Answer a meeting invitation received in the Exchange calendar: accept, tentative, or decline. The response is sent to the organizer. Use list_calendar first and pass the event id of an invitation (kind "request"). Decline with proposedStart and proposedEnd to propose a new time. Confirm with the owner before responding.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', minLength: 1 },
+        response: { type: 'string', enum: ['accept', 'tentative', 'decline'] },
+        comment: { type: 'string', description: 'Optional note sent to the organizer.' },
+        proposedStart: { type: 'string', description: 'Proposed new start (ISO 8601).' },
+        proposedEnd: { type: 'string', description: 'Proposed new end (ISO 8601).' },
+      },
+      required: ['id', 'response'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'delete_calendar_event',
+    description:
+      'Move an Exchange calendar event you created to Deleted Items. Pass cancel to send a meeting cancellation to attendees. Confirm with the owner before deleting.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', minLength: 1 },
+        cancel: { type: 'boolean', description: 'Send cancellations to attendees.' },
+      },
+      required: ['id'],
       additionalProperties: false,
     },
   },

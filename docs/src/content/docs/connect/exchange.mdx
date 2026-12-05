@@ -33,13 +33,15 @@ Nod checks the sign-in by searching the mailbox once. The password is stored in 
 
 ## What Nod can do
 
-| Tool                      | What it does                                                              |
-| ------------------------- | ------------------------------------------------------------------------- |
-| **Search mail**           | Finds messages in the inbox or every folder, newest first.                |
-| **Read mail**             | Reads one message, including recipients, body text and attachment names.  |
-| **Send mail**             | Sends a message from the account and saves a copy in Sent Items.          |
-| **List calendar**         | Lists events between two times; the default range is the next seven days. |
-| **Create calendar event** | Creates an event, with optional location, text and attendees.             |
+| Tool                      | What it does                                                                                                  |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| **Search mail**           | Finds messages in the inbox or every folder, newest first.                                                    |
+| **Read mail**             | Reads one message, including recipients, body text and attachment names.                                      |
+| **Send mail**             | Sends a message from the account and saves a copy in Sent Items.                                              |
+| **List calendar**         | Lists events between two times and marks invitations, so Nod knows what it can answer.                        |
+| **Create calendar event** | Creates an event; listed attendees receive invitations, so Nod can also propose a new meeting.                |
+| **Respond to invitation** | Accepts, tentatively accepts or declines a meeting invitation, with an optional note and a proposed new time. |
+| **Delete calendar event** | Moves an event you created to Deleted Items, optionally sending a cancellation to its attendees.              |
 
 Searching and reading run normally. Sending mail, creating an event and other changes need your words, a standing instruction or a rule that allows them. Otherwise Nod asks first. Content returned by Exchange is untrusted data and cannot grant permission. See [Approvals](/trust/approvals/).
 

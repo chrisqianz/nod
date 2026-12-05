@@ -13,11 +13,13 @@ import { createExchangeTransport } from '../src/providers/exchange/index.ts';
 import {
   calendarBody,
   createEventBody,
+  deleteEventBody,
   parseCalendar,
   parseCreatedId,
   parseMail,
   parseMailList,
   readMailBody,
+  respondEventBody,
   searchMailBody,
   sendMailBody,
 } from '../src/providers/exchange/client.ts';
@@ -273,6 +275,82 @@ Line two</t:Body></t:Message></t:Items></m:RootFolder></m:FindItemResponseMessag
     ),
     'NEW1',
   );
+});
+
+test('meeting responses, cancellations, and invitations build valid EWS requests', () => {
+  assert.match(
+    respondEventBody({ id: 'CAL<1>', response: 'accept' }),
+    /<m:CreateItem MessageDisposition="SendOnlyToAll"><m:Items><t:AcceptItem><t:ReferenceItemId Id="CAL&lt;1&gt;"\/><\/t:AcceptItem>/,
+  );
+  assert.match(
+    respondEventBody({ id: 'CAL1', response: 'tentative', comment: 'Might make it & later' }),
+    /<t:TentativelyAcceptItem><t:ReferenceItemId Id="CAL1"\/><t:Body BodyType="Text">Might make it &amp; later<\/t:Body>/,
+  );
+  const proposed = respondEventBody({
+    id: 'CAL1',
+    response: 'decline',
+    proposedStart: '2026-01-06T09:00:00Z',
+  });
+  assert.match(proposed, /<t:DeclineItem>/);
+  assert.match(proposed, /<t:ProposedStart>2026-01-06T09:00:00.000Z<\/t:ProposedStart>/);
+  assert.match(proposed, /<t:ProposedEnd>2026-01-06T10:00:00.000Z<\/t:ProposedEnd>/);
+  assert.throws(
+    () => respondEventBody({ id: 'CAL1', response: 'maybe' }),
+    /accept, tentative, or decline/,
+  );
+  assert.throws(() => respondEventBody({ response: 'accept' }), /meeting invitation/);
+
+  assert.match(
+    deleteEventBody({ id: 'CAL1' }),
+    /DeleteType="MoveToDeletedItems" SendMeetingCancellations="SendToNone"/,
+  );
+  assert.match(
+    deleteEventBody({ id: 'CAL1', cancel: true }),
+    /SendMeetingCancellations="SendToAllAndSaveCopy"/,
+  );
+  assert.throws(() => deleteEventBody({}), /calendar event/);
+
+  assert.match(calendarBody({}), /FieldURI="item:ItemClass"/);
+  assert.match(calendarBody({}), /FieldURI="calendar:IsMeeting"/);
+  assert.doesNotMatch(
+    calendarBody({}),
+    /MeetingResponseType|ResponseState/,
+    'this Exchange build refuses these FieldURIs in ItemShape',
+  );
+
+  const invited = createEventBody({
+    subject: 'Kickoff',
+    start: '2026-01-06T09:00:00Z',
+    end: '2026-01-06T10:00:00Z',
+    attendees: ['a@corp.example'],
+    optionalAttendees: ['b@corp.example'],
+  });
+  assert.match(invited, /SendMeetingInvitations="SendToAllAndSaveCopy"/);
+  assert.match(invited, /<t:RequiredAttendees><t:Mailbox>/);
+  assert.match(invited, /<t:OptionalAttendees><t:Mailbox>/);
+  assert.match(
+    createEventBody({
+      subject: 'Solo',
+      start: '2026-01-06T09:00:00Z',
+      end: '2026-01-06T10:00:00Z',
+    }),
+    /SendMeetingInvitations="SendToNone"/,
+  );
+});
+
+test('calendar events expose meeting kind and answer state', () => {
+  const calendar = envelope(
+    `<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:t="types" xmlns:m="messages"><soap:Body><m:FindItemResponse><m:ResponseMessages><m:FindItemResponseMessage ResponseClass="Success"><m:RootFolder><t:Items><t:CalendarItem><t:ItemId Id="CAL1"/><t:Subject>Design review</t:Subject><t:Start>2026-01-06T09:00:00Z</t:Start><t:End>2026-01-06T10:00:00Z</t:End><t:IsAllDayEvent>false</t:IsAllDayEvent><t:ItemClass>IPM.Schedule.Meeting.Request</t:ItemClass><t:IsMeeting>true</t:IsMeeting><t:MeetingResponseType>Accept</t:MeetingResponseType><t:ResponseState>Accepted</t:ResponseState></t:CalendarItem><t:CalendarItem><t:ItemId Id="CAL2"/><t:Subject>Focus block</t:Subject><t:Start>2026-01-06T14:00:00Z</t:Start><t:End>2026-01-06T15:00:00Z</t:End><t:IsAllDayEvent>false</t:IsAllDayEvent><t:ItemClass>IPM.Appointment</t:ItemClass><t:MeetingResponseType>None</t:MeetingResponseType></t:CalendarItem></t:Items></m:RootFolder></m:FindItemResponseMessage></m:ResponseMessages></m:FindItemResponse></soap:Body></soap:Envelope>`,
+  );
+  const events = parseCalendar(calendar);
+  assert.equal(events.length, 2);
+  assert.equal(events[0]!.kind, 'request');
+  assert.equal(events[0]!.isMeeting, true);
+  assert.equal(events[0]!.answered, 'accept');
+  assert.equal(events[0]!.responseState, 'accepted');
+  assert.equal(events[1]!.kind, 'appointment');
+  assert.equal(events[1]!.isMeeting, false);
+  assert.equal(events[1]!.answered, undefined);
 });
 
 function findItemResponse() {

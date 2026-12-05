@@ -3,12 +3,14 @@ import {
   calendarBody,
   createEventBody,
   createExchangeClient,
+  deleteEventBody,
   exchangeTools,
   parseCalendar,
   parseCreatedId,
   parseMail,
   parseMailList,
   readMailBody,
+  respondEventBody,
   searchMailBody,
   sendMailBody,
 } from './client.ts';
@@ -48,7 +50,7 @@ export function createExchangeTransport(
       return {
         tools: exchangeTools,
         instructions:
-          'This is an on-premises Exchange mailbox and calendar. Use search_mail before read_mail, and send_mail or create_calendar_event only for work the owner asked for.',
+          'This is an on-premises Exchange mailbox and calendar. Use search_mail before read_mail, and send_mail, create_calendar_event, respond_calendar_event, or delete_calendar_event only for work the owner asked for. list_calendar shows each event as an appointment, a meeting request, or an organized meeting, so answer invitations with respond_calendar_event instead of creating a copy.',
       };
     },
     async callTool(_endpoint, _headers, name, input, signal) {
@@ -73,6 +75,14 @@ export function createExchangeTransport(
       if (name === 'create_calendar_event') {
         const envelope = await call.call(createEventBody(input), active);
         return { created: true, id: parseCreatedId(envelope) };
+      }
+      if (name === 'respond_calendar_event') {
+        await call.call(respondEventBody(input), active);
+        return { responded: String(input.response), id: input.id };
+      }
+      if (name === 'delete_calendar_event') {
+        await call.call(deleteEventBody(input), active);
+        return { deleted: true, id: input.id };
       }
       throw new Error('This Exchange tool is unavailable.');
     },
