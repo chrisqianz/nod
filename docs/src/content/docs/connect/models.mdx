@@ -339,7 +339,7 @@ The small checker can have API costs. A free OpenRouter selection does not start
 
 Decision mode selects the first available option in this order:
 
-1. Direct TypeSafe Jev 1.14 with `TYPESAFE_API_KEY`.
+1. Direct TypeSafe Jev 1.14 with `NOD_TYPESAFE_API_KEY`.
 2. Jev 1.14 through OpenRouter.
 3. Perplexity Decider 1.2 through OpenRouter.
 4. OpenAI Decisions with an OpenAI API key, or through OpenRouter.
@@ -385,7 +385,7 @@ Pick a capable checker if Nod acts for you. See the [trust check](/trust/approva
 
 These calls are billed through the connection that runs them. GPT Decisions is paid API use, separate from a ChatGPT subscription. OpenRouter sends the checks to TypeSafe, even when you selected a chat model from another provider. See [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions) and [Jev on OpenRouter](https://openrouter.ai/blog/insights/what-is-jev/).
 
-In a source install or self-hosted server, set `TYPESAFE_API_KEY` in `.env` to use Jev directly (`jev-1.13.0`) for these checks. The key selects TypeSafe regardless of your chat connection. Remove it to use the connection rules above, then [apply the configuration change](/deploy/configuration/#how-settings-work). The key stays on the server and is not added to **Models**.
+In a source install or self-hosted server, set `NOD_TYPESAFE_API_KEY` in `.env` to use Jev directly (`jev-1.13.0`) for these checks. The key selects TypeSafe regardless of your chat connection. Remove it to use the connection rules above, then [apply the configuration change](/deploy/configuration/#how-settings-work). The key stays on the server and is not added to **Models**.
 
 If an email check fails, Nod keeps its subject and content private. The reason can say that the connection failed or the service returned an error. It can also say that Nod could not read or check the answer. It includes the HTTP status when one is available. If no specific cause is available, Nod says that the check failed. These details contain no email content or provider error body. A failed check cannot approve an action or use another provider. See [Approvals and the trust check](/trust/approvals/).
 

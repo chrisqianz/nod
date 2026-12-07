@@ -4021,7 +4021,7 @@ test('decision routing uses the selected connection and never sends subscription
     { url: 'https://api.openai.com/v1/decisions', key: 'Bearer fixture-rotated-key' },
   ]);
   const overridden = createDefaultAdapters({
-    TYPESAFE_API_KEY: 'fixture-explicit-jev-key',
+    NOD_TYPESAFE_API_KEY: 'fixture-explicit-jev-key',
     NOD_FEEDBACK_ENABLED: 'false',
   });
   overridden.models!.setRequestBudget(async () => async () => {});
@@ -4142,7 +4142,7 @@ test('trust mode selects available Jev, Decider and OpenAI before the small LLM'
   assert.equal(requests.length, count);
   const direct = createDefaultAdapters({
     NOD_TRUST_MODEL: 'decision',
-    TYPESAFE_API_KEY: 'fixture-typesafe',
+    NOD_TYPESAFE_API_KEY: 'fixture-typesafe',
     NOD_FEEDBACK_ENABLED: 'false',
   });
   direct.models!.setRequestBudget(async () => async () => {});

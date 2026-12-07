@@ -453,7 +453,7 @@ export function createDefaultAdapters(
   const decisions = createDecisionModel({
     reserve: (maximumUsd) => models.reserve(maximumUsd),
     configured: () => {
-      if (env.TYPESAFE_API_KEY?.trim()) return true;
+      if (env.NOD_TYPESAFE_API_KEY?.trim()) return true;
       if (!models.configured) return false;
       const { connections, selection } = models.view();
       const connection = connections.find((entry) => entry.id === selection?.connectionId);
@@ -464,8 +464,8 @@ export function createDefaultAdapters(
       );
     },
     resolve: async () => {
-      if (env.TYPESAFE_API_KEY?.trim())
-        return { provider: 'typesafe', key: env.TYPESAFE_API_KEY.trim() };
+      if (env.NOD_TYPESAFE_API_KEY?.trim())
+        return { provider: 'typesafe', key: env.NOD_TYPESAFE_API_KEY.trim() };
       if (!models.configured) return;
       const access = await models.resolve();
       if (
@@ -485,12 +485,12 @@ export function createDefaultAdapters(
   const trustDecisions = createDecisionModel({
     reserve: (maximumUsd) => models.reserve(maximumUsd),
     configured: () =>
-      Boolean(env.TYPESAFE_API_KEY?.trim()) ||
+      Boolean(env.NOD_TYPESAFE_API_KEY?.trim()) ||
       models.hasApiKey('openrouter') ||
       models.hasApiKey('openai'),
     resolve: async (signal) => {
-      if (env.TYPESAFE_API_KEY?.trim())
-        return { provider: 'typesafe', key: env.TYPESAFE_API_KEY.trim(), model: 'jev-1.14.0' };
+      if (env.NOD_TYPESAFE_API_KEY?.trim())
+        return { provider: 'typesafe', key: env.NOD_TYPESAFE_API_KEY.trim(), model: 'jev-1.14.0' };
       let routerKey: string | undefined;
       let available: Set<string> | undefined;
       if (models.hasApiKey('openrouter')) {

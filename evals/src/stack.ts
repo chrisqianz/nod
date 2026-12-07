@@ -165,7 +165,7 @@ export async function startStack(options: {
   localFiles?: Record<string, string | Buffer>;
 }): Promise<Stack> {
   const { model, environment } = options;
-  const typesafe = environment.TYPESAFE_API_KEY?.trim();
+  const typesafe = environment.NOD_TYPESAFE_API_KEY?.trim();
   const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
   const schema = `eval_${suffix}`;
   const bossSchema = `eval_boss_${suffix}`;
