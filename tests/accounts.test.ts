@@ -292,6 +292,116 @@ test('mail withholding and failure logs expose only known phases and valid HTTP 
   assert.ok(failures.every((failure) => failure.event === 'mail_check_failed'));
 });
 
+test('mail checks fall back to the curator when the decision service fails', async () => {
+  const canary = 'synthetic-private-body-fallback';
+  let decisionCalls = 0;
+  let curatorCalls = 0;
+  const check = createMailCheck({
+    curator: {
+      id: 'fallback-curator',
+      configured: true,
+      async curate() {
+        curatorCalls++;
+        return { access: false };
+      },
+    },
+    decisions: {
+      async check() {
+        decisionCalls++;
+        throw Object.assign(new Error('dead decision service'), {
+          code: 'decision_http',
+          status: 451,
+        });
+      },
+    },
+  });
+  const failures: Array<Record<string, unknown>> = [];
+  const result = await withFailureLog(
+    (event, error) => failures.push({ event, ...(error as object) }),
+    () =>
+      privateEmailResult(
+        {
+          messages: [
+            { id: 'synthetic-mail', from: 'sender@example.test', subject: canary, body: canary },
+          ],
+        },
+        check,
+      ),
+  );
+  assert.equal(decisionCalls, 1);
+  assert.equal(curatorCalls, 1);
+  assert.ok(JSON.stringify(result).includes(canary));
+  assert.ok(
+    failures.some((failure) => failure.event === 'mail_check_failed' && failure.status === 451),
+  );
+});
+
+test('mail checks withhold when both the decision service and the curator fail', async () => {
+  const canary = 'synthetic-private-body-double-failure';
+  const check = createMailCheck({
+    curator: {
+      id: 'down-curator',
+      configured: true,
+      async curate() {
+        throw Object.assign(new Error('down'), { code: 'decision_transport' });
+      },
+    },
+    decisions: {
+      async check() {
+        throw Object.assign(new Error('down'), { code: 'decision_http', status: 451 });
+      },
+    },
+  });
+  const failures: unknown[] = [];
+  const result = await withFailureLog(
+    (event, error) => failures.push({ event, ...Object(error) }),
+    () =>
+      privateEmailResult(
+        {
+          messages: [
+            { id: 'synthetic-mail', from: 'sender@example.test', subject: canary, body: canary },
+          ],
+        },
+        check,
+      ),
+  );
+  const encoded = JSON.stringify(result);
+  assert.ok(encoded.includes('the check model connection failed'), encoded);
+  assert.ok(!encoded.includes('(HTTP 451)'));
+  assert.ok(!encoded.includes(canary));
+});
+
+test('mail checks never reach the curator when the decision model answers', async () => {
+  const canary = 'synthetic-private-body-decision-ok';
+  const check = createMailCheck({
+    curator: {
+      id: 'unused-curator',
+      configured: true,
+      async curate() {
+        assert.fail('The curator must not run when the decision model answers.');
+      },
+    },
+    decisions: {
+      async check() {
+        return { access: false };
+      },
+    },
+  });
+  const result = await withFailureLog(
+    () => assert.fail('No failure is expected.'),
+    () =>
+      privateEmailResult(
+        {
+          messages: [
+            { id: 'synthetic-mail', from: 'sender@example.test', subject: canary, body: canary },
+          ],
+        },
+        check,
+      ),
+  );
+  assert.ok(JSON.stringify(result).includes(canary));
+});
+
 test('mail checks retain the native curator HTTP status without provider content', async (t) => {
   const { createServer } = await import('node:http');
   const { createPiMemoryCurator } = await import('../src/providers/pi/memory-curator.ts');

@@ -90,14 +90,59 @@ export function createMailCheck({
       })();
     });
   }
+  const curatorQuestion = (input: object) => ({
+    task: 'access' as const,
+    instructions: `${accessInstructions}\nReply with only JSON with one property, "access", whose value is true or false.`,
+    input,
+  });
+  const answer = (result: unknown): boolean | string => {
+    if (result && typeof result === 'object') {
+      const access = (result as { access?: unknown }).access;
+      if (typeof access === 'boolean') return access;
+    }
+    return 'the check model gave no valid answer';
+  };
+  const stopped = 'the read was stopped before its check finished';
+  function failureReason(error: unknown): string {
+    const status =
+      (error as { status?: unknown })?.status ??
+      (error as { providerStatus?: unknown })?.providerStatus;
+    const httpStatus =
+      typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599
+        ? status
+        : undefined;
+    const supplied = (error as { code?: unknown })?.code;
+    const code =
+      typeof supplied === 'string' && Object.hasOwn(decisionFailures, supplied)
+        ? supplied
+        : 'mail_check_request';
+    logFailure(
+      'mail_check_failed',
+      Object.assign(new Error('The mail safety check failed.'), {
+        code,
+        ...(httpStatus === undefined ? {} : { status: httpStatus }),
+      }),
+    );
+    return `${decisionFailures[code] ?? 'the check model request failed'}${httpStatus === undefined ? '' : ` (HTTP ${httpStatus})`}`;
+  }
   return async (emails, signal) => {
-    const stopped = 'the read was stopped before its check finished';
     if (!emails.length) return [];
     if (signal?.aborted) return emails.map(() => stopped);
     const decision = decisions?.configured === false ? undefined : decisions;
     const read = new AbortController();
     let timeouts = 0;
     const stop = signal ? AbortSignal.any([signal, read.signal]) : read.signal;
+    const interrupted = (error: unknown): string | undefined => {
+      if (signal?.aborted) return stopped;
+      if (error === expired) {
+        if (++timeouts === slots) read.abort();
+        return 'the check model did not answer within 15 seconds';
+      }
+      if (read.signal.aborted) return stopped;
+      if (error instanceof Error && error.message === spendingLimitReached)
+        return spendingLimitReached;
+      return undefined;
+    };
     return Promise.all(
       emails.map(async (email) => {
         const input = { email };
@@ -111,51 +156,28 @@ export function createMailCheck({
                     { instructions: accessInstructions, input, question: accessQuestion },
                     stop,
                   )
-                : curator.curate(
-                    {
-                      task: 'access',
-                      instructions: `${accessInstructions}\nReply with only JSON with one property, "access", whose value is true or false.`,
-                      input,
-                    },
-                    stop,
-                  ),
+                : curator.curate(curatorQuestion(input), stop),
             stop,
           );
           timeouts = 0;
-          if (result && typeof result === 'object') {
-            const access = (result as { access?: unknown }).access;
-            if (typeof access === 'boolean') return access;
-          }
-          return 'the check model gave no valid answer';
+          return answer(result);
         } catch (error) {
-          if (signal?.aborted) return stopped;
-          if (error === expired) {
-            if (++timeouts === slots) read.abort();
-            return 'the check model did not answer within 15 seconds';
+          const halted = interrupted(error);
+          if (halted) return halted;
+          const primary = failureReason(error);
+          if (decision && curator.configured) {
+            try {
+              const result = await request(
+                (stop) => curator.curate(curatorQuestion(input), stop),
+                stop,
+              );
+              timeouts = 0;
+              return answer(result);
+            } catch (fallbackError) {
+              return interrupted(fallbackError) ?? failureReason(fallbackError);
+            }
           }
-          if (read.signal.aborted) return stopped;
-          if (error instanceof Error && error.message === spendingLimitReached)
-            return spendingLimitReached;
-          const status =
-            (error as { status?: unknown })?.status ??
-            (error as { providerStatus?: unknown })?.providerStatus;
-          const httpStatus =
-            typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599
-              ? status
-              : undefined;
-          const supplied = (error as { code?: unknown })?.code;
-          const code =
-            typeof supplied === 'string' && Object.hasOwn(decisionFailures, supplied)
-              ? supplied
-              : 'mail_check_request';
-          logFailure(
-            'mail_check_failed',
-            Object.assign(new Error('The mail safety check failed.'), {
-              code,
-              ...(httpStatus === undefined ? {} : { status: httpStatus }),
-            }),
-          );
-          return `${decisionFailures[code] ?? 'the check model request failed'}${httpStatus === undefined ? '' : ` (HTTP ${httpStatus})`}`;
+          return primary;
         }
       }),
     );
